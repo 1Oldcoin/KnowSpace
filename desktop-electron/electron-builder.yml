@@ -29,6 +29,12 @@ files:
   - main.js
   - preload.js
   - updater.js
+  # 计划任务同步（关掉应用后仍按时提醒）。
+  # 这个文件漏了不会在构建期报错，而是安装后首次启动就弹
+  # 「A JavaScript error occurred in the main process / Cannot find module './todoTasks'」
+  # 并且主界面完全打不开（2026-11-22 实际发生过一次）。
+  # 新增本地模块时，务必同步这份列表。
+  - todoTasks.js
   - splash.html
   # 可选：用户放一张 splash.gif 就能换成自己的启动动画（没有也不影响）。
   - splash.gif
@@ -37,6 +43,20 @@ files:
 extraResources:
   - from: ../publish/desktop
     to: api
+    # App_Data 只在「直接跑发布目录」时才会产生（pgdata、uploads、OAuth 私钥、已安装插件）。
+    # 桌面端运行时数据根由 main.js 传 --desktop-data-root 指向
+    # %LOCALAPPDATA%\MyFirstMafAgentData，<安装目录>\resources\api\App_Data 永不被读取。
+    # 因此这里排除它：既省 50 MB 以上体积，也避免把开发机数据库打进安装包。
+    # 2026-11-29：安装包曾带上一份 52 MB 的 publish\desktop 数据库，即由此而来。
+    filter:
+      - "**/*"
+      - "!App_Data/**"
+  # 运行时图标（Tray / 通知用）。
+  # `win.icon` 只在打包阶段被 electron-builder 读取，不会随安装目录落地，
+  # 所以运行时需要的图标要在这里单独放一份，main.js 的 appIconPath() 从
+  # resources/assets 取。
+  - from: ../assets/app.ico
+    to: assets/app.ico
 
 asar: true
 
@@ -65,12 +85,6 @@ win:
       arch:
         - x64
   icon: ../assets/app.ico
-  # 产物名用 ASCII，**不要**写 ${productName}。
-  # 原因（实测过）：productName 含中文时，electron-builder 会为 GitHub 发布源把
-  # latest.yml 里的 path/url 换成 computeSafeArtifactName() 的结果（退化成
-  # `${name}-setup-${version}.exe`），而磁盘上的文件名仍是中文——两边对不上，
-  # 自动更新就会 404。显示名要中文，文件名要 ASCII，两边各取所需。
-  artifactName: Zhijian-${version}-${arch}-setup.${ext}
 nsis:
   # 交互式安装向导（不用 oneClick）：用户可改安装目录、能看到进度。
   oneClick: false
@@ -84,4 +98,10 @@ nsis:
   include: build/installer.nsh
   # 用户数据在 %LOCALAPPDATA%\MyFirstMafAgentData，绝不能随卸载删除。
   deleteAppDataOnUninstall: false
+  # 产物名用 ASCII，**不要**写 ${productName}。
+  # 原因（实测过）：productName 含中文时，electron-builder 会为 GitHub 发布源把
+  # latest.yml 里的 path/url 换成 computeSafeArtifactName() 的结果（退化成
+  # `${name}-setup-${version}.exe`），而磁盘上的文件名仍是中文——两边对不上，
+  # 自动更新就会 404。显示名要中文，文件名要 ASCII，两边各取所需。
+  # 只在此处声明一次：nsis 的 artifactName 生效，win 级别再写一条不会生效且容易误改错。
   artifactName: Zhijian-${version}-setup.${ext}

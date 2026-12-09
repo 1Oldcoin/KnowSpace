@@ -397,6 +397,10 @@ if ($Target -eq 'desktop' -or $Target -eq 'all') {
     Remove-ForeignRids $output
     Remove-UnusedFfmpegTools $output
     Assert-RuntimeFiles $output
+    # 桌面端数据根由 --desktop-data-root 指定，发布目录里的 App_Data 不会被读取；
+    # 留着只会被 electron-builder 的 extraResources 原样打进安装包。
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Clear-BundledRuntimeData.ps1') -PublishRoot $output -Quiet
+    if ($LASTEXITCODE -ne 0) { throw 'Clear-BundledRuntimeData.ps1 failed.' }
     Write-Readme $output
     Write-Host "Sidecar output: $output" -ForegroundColor Green
     Write-Host 'Next: cd desktop-electron; npm run dist   (electron-builder -> publish\releases)' -ForegroundColor Yellow

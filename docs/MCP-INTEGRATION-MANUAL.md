@@ -535,10 +535,14 @@ curl.exe -s -o NUL -w "%{http_code}`n" -X POST -H "Content-Type: application/jso
 | `avatar:read` | `avatar_get_persona`、`avatar_search_memories`、`avatar_list_fragments`、`avatar_ask_as_me` |
 | `avatar:write` | `avatar_feed`、`avatar_digest` |
 | `chat:read` | `list_chat_sessions`、`chat_search_history` |
+| `todo:read` | `todo_list` |
+| `todo:write` | `todo_create`、`todo_update`、`todo_snooze` |
 
 通配：`knowledge:*`（该作用域读写全开）、`*`（全部）。
 
-**默认只给 `knowledge:read`**。给外部 Agent 开 `files:read` 等于让它读你授权目录里的任意文件；开 `avatar:*` 等于让它读写分身记忆；开 `chat:read` 等于让它读你和助手的私人对话——按需再加。
+**默认只给 `knowledge:read`**。给外部 Agent 开 `files:read` 等于让它读你授权目录里的任意文件；开 `avatar:*` 等于让它读写分身记忆；开 `chat:read` 等于让它读你和助手的私人对话；开 `todo:write` 等于让它往你日程里塞事——按需再加。
+
+`todo_*` 四个工具：`todo_update` 是**部分更新**（没传的字段保持原值，要清空日期/备注传 `"-"`），`todo_snooze` 只改下次提醒时刻而不改事项本身的时间，用户输入类错误回 `{"error":"…"}` 而不是抛异常。
 
 完整清单随时可查：
 

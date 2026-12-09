@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { BookOpen, Command, FileText, Fingerprint, FolderOpen, Heart, House, ListChecks, MessageSquareText, NotebookPen, Plug, Plus, Settings2, Sparkles, Trash2 } from 'lucide-vue-next'
+import { BookOpen, Command, FileText, Fingerprint, FolderOpen, Heart, House, ListChecks, ListTodo, MessageSquareText, Network, NotebookPen, Plug, Plus, Settings2, Sparkles, Trash2 } from 'lucide-vue-next'
 import type { KnowledgeBase, Topic } from '../services/api'
 import type { ViewName } from '../types'
 
@@ -62,11 +62,17 @@ const topicColorClass = (color: string) => ['lavender', 'mint', 'peach', 'blue',
       <button class="nav-item" :class="{ active: activeView === 'assistant' }" @click="emit('navigate', 'assistant')">
         <MessageSquareText :size="18" :stroke-width="1.8" /><span>AI 知识问答</span><span class="nav-dot"></span>
       </button>
+      <button class="nav-item" :class="{ active: activeView === 'graph' }" @click="emit('navigate', 'graph')">
+        <Network :size="18" :stroke-width="1.8" /><span>知识图谱</span>
+      </button>
       <button class="nav-item" :class="{ active: activeView === 'companions' }" @click="emit('navigate', 'companions')">
         <Heart :size="18" :stroke-width="1.8" /><span>AI 伴侣</span>
       </button>
       <button class="nav-item" :class="{ active: activeView === 'avatar' }" @click="emit('navigate', 'avatar')">
         <Fingerprint :size="18" :stroke-width="1.8" /><span>我的分身</span>
+      </button>
+      <button class="nav-item" :class="{ active: activeView === 'todos' }" @click="emit('navigate', 'todos')">
+        <ListTodo :size="18" :stroke-width="1.8" /><span>待办提醒</span>
       </button>
       <button class="nav-item" :class="{ active: activeView === 'jobs' }" @click="emit('navigate', 'jobs')">
         <ListChecks :size="18" :stroke-width="1.8" /><span>任务中心</span>

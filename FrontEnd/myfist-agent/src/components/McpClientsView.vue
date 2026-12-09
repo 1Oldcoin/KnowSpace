@@ -40,6 +40,8 @@ const capabilityLabels: Record<string, string> = {
   'avatar:read': '读取分身记忆',
   'avatar:write': '投喂与整理分身记忆',
   'chat:read': '读取聊天历史（含伴侣/分身对话）',
+  'todo:read': '读取待办（用户日程）',
+  'todo:write': '新建与修改待办',
   '*': '全部能力',
 }
 

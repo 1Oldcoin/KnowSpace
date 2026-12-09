@@ -74,15 +74,10 @@ public sealed class Note
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
 
-    /// <summary>用于列表展示的摘要（去掉换行后的前 180 个字符）。</summary>
-    public string Excerpt
-    {
-        get
-        {
-            var normalized = Content.Replace("\r", " ").Replace("\n", " ").Trim();
-            return normalized.Length <= 180 ? normalized : normalized[..180] + "…";
-        }
-    }
+    /// <summary>用于列表展示的摘要：剥离 Markdown 标记、压成单行后的前 180 个字符。</summary>
+    public string Excerpt =>
+        // 正文是 Markdown（旧笔记的纯文本也按同一套规则处理），卡片上不该出现 ** / # / | 这些标记。
+        NotePlainText.ToExcerpt(Content, 180);
 
     public static Note Create(
         Guid knowledgeBaseId,

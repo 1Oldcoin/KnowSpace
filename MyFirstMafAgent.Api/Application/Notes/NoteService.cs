@@ -150,8 +150,17 @@ public sealed class NoteService(INoteRepository repository, IKnowledgeBaseDirect
         return NoteDto.FromDomain(note);
     }
 
-    public async Task DeleteAsync(Guid noteId, Guid knowledgeBaseId, CancellationToken cancellationToken)
+    /// <summary>
+    /// 删除一篇笔记。
+    /// </summary>
+    /// <param name="knowledgeBaseId">所属知识库；与笔记不匹配时按“不存在”处理。</param>
+    /// <param name="noteId">笔记 ID。</param>
+    /// <param name="cancellationToken">取消标记。</param>
+    /// <exception cref="NoteNotFoundException">笔记不存在或不属于该知识库。</exception>
+    public async Task DeleteAsync(Guid knowledgeBaseId, Guid noteId, CancellationToken cancellationToken)
     {
+        // 注意参数顺序与仓储相反：仓储口径是 (noteId, knowledgeBaseId)，
+        // 服务层与其他方法统一成 (knowledgeBaseId, noteId)。曾因这里写反导致 DELETE 恒定 404。
         var deleted = await repository.DeleteAsync(noteId, knowledgeBaseId, cancellationToken);
         if (!deleted) throw new NoteNotFoundException(noteId);
     }

@@ -84,6 +84,15 @@ if (-not (Test-Path (Join-Path $sidecar 'Zhijian.Api.exe'))) {
     throw "Missing $sidecar\Zhijian.Api.exe. Run without -SkipPublish."
 }
 
+# extraResources 会把 publish\desktop 整份拷进 <安装目录>\resources\api。
+# 桌面端运行时数据根是 %LOCALAPPDATA%\MyFirstMafAgentData（main.js 传 --desktop-data-root），
+# 所以 sidecar 里的 App_Data 不会被读取，必须在打包前清掉——否则开发机的 pgdata
+# 会直接进安装包（2026-11-29 实测：安装包带了 52 MB 的 publish\desktop 数据库）。
+# -SkipPublish 时同样需要这一步，所以放在这里而不是只放 Publish-Portable.ps1。
+Write-Step 'Strip runtime data from the sidecar (no pgdata / uploads in the installer)'
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Clear-BundledRuntimeData.ps1') -PublishRoot $sidecar
+if ($LASTEXITCODE -ne 0) { throw 'Clear-BundledRuntimeData.ps1 failed, refusing to package a dirty sidecar.' }
+
 $temporaryBuild = $false
 if ([string]::IsNullOrWhiteSpace($BuildRoot)) {
     # 2026-10 实测：即使仓库路径是纯 ASCII、也不在 Desktop/Documents/Downloads 下，

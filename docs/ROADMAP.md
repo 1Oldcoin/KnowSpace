@@ -1,8 +1,7 @@
 # 未完成事项清单（ROADMAP）
 
 > 这份文件**只列还没做的**。已完成的能力见 `ARCHITECTURE.md` §9 与 `PROJECT_DOCUMENTATION.md`。
-> 重构前的历史清单（含每个阶段的验证记录与踩坑）归档在
-> `docs/archive/ROADMAP-2026-10-before-refactor.md`，只在需要考古时看。
+> 重构前的历史清单已于 2026-11 清理（内容要么已落进本文，要么已过时）。
 >
 > 最后一次按当前架构重写：2026-10-24。当前形态 = Electron sidecar + ASP.NET Core API
 > + 随包便携 PostgreSQL 17.9 / pgvector 0.8.7（API 自管生命周期）+ 插件子进程（JSON-RPC over stdio）。
@@ -189,6 +188,93 @@
 - **说明**：与安装包代码签名无关（那个不做）。这里签的是**插件包**，目的是防篡改与来源可追溯。
 - **优先级**：低。默认 `IntegrityPolicy=warn`，未签名插件照常安装；只有当要分发第三方插件时才值得做。
 
+### D-8 待办与到点提醒（已实现）
+
+- **地址**：完整设计与口径表见仓库内的待办设计笔记（不随仓库分发），这里只记现状与优先级。
+- **现状**：六个里程碑全部落地（M0–M6）：
+  1. `todos` 全局表 + 领域不变量 + CRUD + 待办页；
+  2. 到点提醒调度器（`TimeProvider` 等到下次提醒 + 数据库 CAS 推进 + 睡眠连续追赶 + `next-wake`），**不轮询**；
+  3. Electron 壳：托盘常驻、`--background`、`setAppUserModelId`、右下角通知（三级降级）；
+  4. Windows 任务计划唯一一条 `Zhijian-TodoNext`（XML 定义 + 卸载清理 + 策略禁用时降级）；
+  5. AI 自然语言建待办（课程表 → 多条循环待办，默认提前 10 分钟）+ 草稿预览 + 批量幂等落库；
+  6. MCP `todo_*` 工具（`todo:read` / `todo:write` 独立能力）+ 导出（Markdown / CSV）。
+- **会改变既有行为**：「关闭窗口」从「退出应用」变成「隐藏到托盘」，属于用户可感知的语义变更，已同步 `README.md` / `ARCHITECTURE.md` / 设置页文案。
+- **前置修复**（已修）：`main.js` 的 `second-instance` 原来无条件建窗口并抢焦点，任务计划拉起 `--background` 时会把主界面弹出来；托盘图标路径（`..\assets\app.ico`）打包后不存在（`files` 里没有 `assets/`）。
+- **优先级**：中。纯本地、零新生产依赖（`TimeProvider` / `PriorityQueue` / `Channel` 都在 BCL），
+  最终也没有引入 `Microsoft.Extensions.TimeProvider.Testing`（用 15 行的 `FakeTime : TimeProvider` 就够了）。
+- **未验证项（诚实说明）**：`schtasks` 的触发路径与真实安装包里的托盘图标只能在用户机器上验；
+  开发沙箱内 `dotnet test` 起不来（testhost `Win32Exception 5`），单测需在使用者本地执行。
+
+### D-9 知识图谱与学习画像（N1–N5 已实现）
+
+- **用户需求**：① 看得见自己的知识结构（图谱）；② 「帮我生成一个学习计划待办」，AI 要按最近在学什么分配时间（C# 存得多就多匀一些）。
+- **已定的分层**（别把三层混成一件事，成本差一个量级）：
+  | 层 | 内容 | 状态 |
+  | --- | --- | --- |
+  | **N1 数据聚合** | `GET /api/knowledge-bases/{id}/activity`：近 N 天的提问 / 笔记 / 资料 / 打卡按专题汇总 + 趋势 + 每日序列 + 口径提示；总览页「近 30 天在学什么」卡片 | ✅ 已实现 |
+  | **N2 图谱 L1** | `GET /api/knowledge-bases/{id}/graph`：资料 / 笔记 / 专题 + 显式引用边 + 向量相似边；渲染用 `cytoscape` + `fcose`；侧栏「知识图谱」页 | ✅ 已实现 |
+  | **N3 学习画像** | `learning_profiles` 表（一天一份快照）+ `profile.rebuild` 任务（本地 03:00 后自动补投，幂等键带日期）+ `GET /profile`、`GET /profile/snapshots` | ✅ 已实现 |
+  | **N4 学习计划** | `POST /api/todos/plan`：画像 → 提示词 → 模型排期 → 草稿；复用现有“确认后再跑幂等批量写入”链路；待办页「AI 创建」里多了「按学习画像排计划」 | ✅ 已实现 |
+  | **N5 概念图谱** | LLM 从切片抽实体 + 共现，含实体合并/删除/别名的人工纠错流程 | ✅ 已实现 |
+- **N1 的关键口径（已定，不要静默改）**：
+  - 得分权重 **提问 ×3 / 笔记 ×2 / 资料 ×1**。上传不代表兴趣（一次搬 200 份资料会被等权公式读成“狂热”），
+    而提问与笔记才是意愿的证据。公式直接展示在界面上，方便用户自行判断可信度。
+  - 分母包含「未归类」活动：否则各专题占比之和会超过 100%。未归类单独一行展示，并提示建专题。
+  - 趋势在**两个窗口的加权量都 < 3** 时固定返回 `flat`：「2 份资料变 3 份」不是上升 50%。
+  - 归属永远是尽力而为：提问按答案引用投票（平票取 ID 小的），笔记优先自身 `topic_id`、否则回退到引用资料；
+    拿不准就是未归类，不猜。
+  - 打卡（`study_checkins`）**没有知识库与专题维度**，所以只作为全库口径展示，不参与专题得分——这一点直接写在界面提示里。
+- **N2 的关键口径（已定，不要静默改）**：
+  - **不是 GraphRAG**：图谱不参与召回，`rag` 链路一行未改。改这条要单独立项，别顺手。
+  - 节点上限 250（可调到 1000）：专题先占预算（≤ 1/4），笔记次之，资料最后；**被笔记引用的资料优先保留**——
+    把被引用资料裁掉，那条引用边就会凭空消失，用户会以为“我刚建的引用没了”。
+  - 相似边用**资料重心**（全部切片的 `avg(embedding)`）+ 余弦 + 贪心 top-3，阈值默认 0.72。
+    不设邻居上限就是一张毛线球，等于没有信息。`avg(vector)` 需要 pgvector ≥ 0.7（当前随包 0.8.7）；
+    该查询失败时**只降级为没有相似边**，不影响节点与其余边。
+  - 悬空边（端点被裁掉）必须丢弃：cytoscape 遇到悬空边会**静默丢掉整批 elements**，排查成本极高。
+  - 截断、无索引、超阈值无邻居、孤岛笔记、空壳专题都要落成 `hints` 文案，不能让用户把局部当全貌。
+- **明确不做**：GraphRAG（用图扩展召回）。图谱不会提升问答准确率，它的价值是让人看见重复、孤岛与缺口；
+  把“图谱”当成 RAG 的准确性方案是预期错配。
+- **N3 的关键口径（已定，不要静默改）**：
+  - 画像**不含任何模型输出**。它只是活跃度报告的结构化提炼，这样“AI 说我在学 C#”永远可以回溯到具体计数。
+    建议属于 N4，不混进来；混进来以后用户分不清哪句是统计、哪句是模型说的。
+  - `Focus`（主攻 / 普通 / 休眠）与 `Trend`（升 / 降 / 平）是**两个正交字段**，不合成一个枚举。
+    合成一个就只能存一个值，而“既是主攻又在升温”这种常见情况必然丢一半信息。
+  - “休眠”优先于“主攻”：否则一个曾是主攻、这个窗口完全没动的专题会被标成主攻，
+    学习计划会继续往一个已经不学的东西上加时间。
+  - 主攻阈值 25%：第一名只占 12% 是“什么都碰一点”，不是方向。低于阈值时界面直说“比较分散”。
+  - 快照按「知识库 + 本地日期」唯一，同一天重复重建只**覆盖**，不追加。按 UTC 分天会让东八区用户在早 8 点前算到前一天。
+  - 浏览不会写库：`GET /profile` 没有快照或窗口不匹配时现算但不落库，`?rebuild=true` 才落。
+  - 快照保留 400 天，由夜间任务顺手清理（这张表只增不减的话迟早没人敢删）。
+  - 夜间任务重试耗尽后会停在 `Failed`，当天不会自动重投（幂等键已占位）；
+    **手动入口是任务中心的「重跑」**——这一点已在本机实测过：`POST /api/jobs/{id}/retry` 后任务成功。
+- **N4 的关键口径（已定，不要静默改）**：
+  - 模型是**排期器**，不是选题人：提示词里明确禁止排画像里没出现的主题，
+    并把每个专题的 `focus` / `trend` / 占比原样给它。"AI 想到一个新方向"不算需求。
+  - **画像为空就 409**：宁可不排，也不凭空编一份"每天学 2 小时 Python"的计划。
+    这是这个功能是否可信的分界线（本机实测：新建空库调用直接回 409 + 一句可读原因）。
+  - **不写库**：仍走「草稿 → 用户确认 → `/batch`」，与自然语言建待办同一个对话框、
+    同一套可编辑行、同一个幂等批次号。多一条捷径就多一处绕过确认的地方。
+  - 用户那句「每天最多两小时」只当**时间约束**，不当事实来源；空着也能跑（默认每次 45 分钟）。
+  - 总条数限 3~10：排得完的表才有用。单次 25~90 分钟，同时段不重叠。
+- **N5 的关键口径（已定，不要静默改）**：
+  - **删除 = 屏蔽，不硬删**。用户删实体往往是因为它是噪音词（"我们"、"的"）。
+    硬删会让下次抽取把它重新抽回来（"删了又回来了"），所以行还在、名字仍占唯一键，抽取时直接跳过。
+  - **必须跟随合并链**。A 并进 B、B 又并进 C 之后，只走一跳会把 A 重新挂到已 `merged` 的 B 上，
+    产生谁也认不出的"幽灵实体"。链条成环或超过 8 跳时拒绝跟随（按数据损坏处理，不静默猜测）。
+  - 改名把旧名字**降级成别名**，不给旧名字留独立行；别名归一流重名时拒绝操作（二义会让归属变成掷骰子）。
+  - 提及次数按**不同切片**计数，不按词频：同一段里刷 20 次不代表更重要。
+  - 共现是**资料级**余弦 `共享资料数 / sqrt(|A| × |B|)`，不是切片级；分母用全库 `DocumentCount`，
+    所以同一个概念在不同缩放下强弱一致。每个实体最多 3 条共现边，否则又是一张毛线球。
+  - 共现边**必须自带免责文案**（"不代表因果关系"），而且这条提示排在低价值提示之前——
+    提示总数限 5 条，读图口径的说明不能被"几个专题是空的"挤掉。
+  - 实体预算 **≤ 1/6 画布**，且只画"出现在图上这批资料里"的实体：否则会得到一堆悬空节点。
+    实体为空时预算为 0，既有的 N2 图不会因为引入 N5 而变小。
+  - **不信任模型给的任何统计**（出现次数、重要度、关系强度一律重算）。模型只负责"这段里提到了哪些概念"。
+  - 抽取按资料内容版本幂等（`entity.extract:{documentId}:{contentVersion}`），重新解析资料才会重抽；
+    写入是**先删后插**，同一份资料重抽必须得到同一结果，而不是越抽越多。
+- **优先级**：中（N3/N4），低（N5）。N1/N2 不依赖模型，没配 LLM 也能用；N5 依赖模型，模型不可用时就只剩纠错面板。
+
 ---
 
 ## 3. 明确不做（留档，避免反复讨论）
@@ -216,10 +302,9 @@
 | `App_Data/probeB` | 旧探针数据库目录，确认无用可删 |
 | 在 Desktop 路径跑测试会崩 | `dotnet test` 的 testhost 在受保护目录下崩，必须加 `-p:OutputPath=C:\Temp\maftests\`（已记入仓库记忆） |
 | **`DELETE /api/knowledge-bases/{id}` ✅ 已完成（2026-10-29）** | 侧栏知识库右侧的删除按钮 + `KnowledgeBaseDeletionService`：一个事务里清掉资料、切片、向量、笔记、专题关联、问答历史与各索引关联，再删磁盘原文目录。默认知识库拒删（未指定知识库的上传与检索都以它为兜底，返回 409）。删库**不会**自动放宽已授权客户端的 `allowedKnowledgeBaseIds`——空列表等于“不限”，让删除变成提权；该客户端退化为访问不到任何库，需手工改白名单 | |
-| `docs/PHASE0-BASELINE.md` | 阶段 0 的延迟/索引测量，属于历史基线，不必再更新 |
-| 安装包版本 | 当前 **1.0.3**（2026-10-29）：自动重连 + 专属端口（占用时回退随机）+ 接入客户端管理页 + 知识库删除；278 MB。历史：1.0.2（接入管理页前）、1.0.1（Phase 0 安全加固）、0.1.1（插件隔离与专题修复）。`publish/releases` 产物不入库 |
+| 安装包版本 | 当前 **1.0.5**：笔记正文支持 Markdown 富文本（工具栏 + 预览，含标题 / 列表 / 表格 / 代码块，渲染前整体转义、链接只放行 http(s)/mailto），修复笔记删除恒定 404，新增整机备份/恢复（`pg_dump` + 上传目录打包，重启后落到空实例）、问答流式输出与停止生成、知识图谱与实体、待办与提醒、知识库活跃度、CI 门禁（构建 / 架构 / 依赖 / 文档链接）、前端请求层统一到 `sendRequest`、`App.vue` 拆分为 composables、Electron 45（electron-builder 26.18 / electron-updater 6.8）、慢查询日志（`Database:SlowQueryThresholdMs`）、构建不再复制 `ExternalTools`（省约 1.8 GB）、`SqlSugarAvatarRepository` 按聚合拆成 partial。历史：1.0.4（连接池自愈、瘦身）、1.0.3（专属端口 + 接入客户端管理页 + 知识库删除）、1.0.2、1.0.1（Phase 0 安全加固）、0.1.1（插件隔离与专题修复）。**版本号在 `desktop-electron/package.json` 与 API csproj 的 `<Version>` 两处，由 `scripts/Check-VersionConsistency.ps1` 校验一致**，README 徽章与本行需随之同步；`publish/releases` 产物不入库 |
 | 打包会被拦 | 在 `publish\releases` 直接跑 electron-builder 时，NSIS 生成的临时安装器**无法执行**（`ERR_ELECTRON_BUILDER_CANNOT_EXECUTE`，exit code null）。必须加 `-ForceTemporaryBuild` 在 `%TEMP%` 构建后拷回 |
-| 从仓库目录运行安装包会报 “Error writing temporary file” | **不是安装包的缺陷**。本机 `C:\Word\MAF\MyFirstMafAgent` 被沙箱接管（`Mandatory Label\Low Mandatory Level:(OI)(CI)(NW)` + 显式 `Everyone:(DENY)(S,DC)`），从该目录启动的进程令牌带 `NO_WRITE_UP`，**连写 `%TEMP%` 都被拒**（`cmd /c echo x > %TEMP%\y` → `Access is denied.`）；NSIS 引导阶段建 `$PLUGINSDIR` 因此失败并弹出该错误，静默安装退出码 2。**同一份 exe（SHA256 一致）从 `Downloads` / `C:\Word` 等普通目录安装退出码 0 且功能完整**。故：调试安装包时先复制到仓库外再运行；这也是上面 `ERR_ELECTRON_BUILDER_CANNOT_EXECUTE` 的真实根因 |
+| 从仓库目录运行安装包会报 “Error writing temporary file” | **不是安装包的缺陷**。开发机的仓库目录被沙箱接管（`Mandatory Label\Low Mandatory Level:(OI)(CI)(NW)` + 显式 `Everyone:(DENY)(S,DC)`），从该目录启动的进程令牌带 `NO_WRITE_UP`，**连写 `%TEMP%` 都被拒**（`cmd /c echo x > %TEMP%\y` → `Access is denied.`）；NSIS 引导阶段建 `$PLUGINSDIR` 因此失败并弹出该错误，静默安装退出码 2。**同一份 exe（SHA256 一致）从普通目录安装退出码 0 且功能完整**。故：调试安装包时先复制到仓库外再运行；这也是上面 `ERR_ELECTRON_BUILDER_CANNOT_EXECUTE` 的真实根因 |
 | 安装包运行时依赖 | 判定安装是否可用要检查 `resources\api\ExternalTools\pgSQL\win-x64\bin\pg_ctl.exe`、`postgres.exe`、`win-x64\lib\vector.dll`（注意是 `win-x64\bin` 子目录，不是 `bin`） |
 | 瘦身（2026-10-26） | 删掉全部 `bin`/`obj`（含 `bin` 里 5 份 `ExternalTools` 副本，共 2.45 GB）、`.vs`、`publish\console`、`wtprobe`、`tcp-probe`、根 `App_Data`、`App_Data\probe-root`：**7.86 GB → 1.69 GB**。剩余大头是 `publish\desktop`（718 MB，安装包的重建输入）与两个 `node_modules`（470 MB）。`publish\` 整体可随时删，重建需 `Publish-Portable.ps1` |
 | 云部署安全已加固 | `/api` 服务端令牌（`Server:ApiToken`/`MAF_SERVER_TOKEN`）、按 IP 的鉴权失败闸门、可信转发头（修审计 IP 与 `shutdown` 回环判定欺骗）、匿名健康检查开关、安全响应头与 `Server` 头隐藏。详见 `docs/CLOUD-DEPLOYMENT.md` |
@@ -249,7 +334,7 @@
   - 单测：`KnowledgePackageRollbackTests`（2 项，含零内容回滚）、`KnowledgePackageTests` 新增条目归一化 2 项、`NoteQueryTests` 4 项；全量 648 通过。
 
 **T-3 检索评估语料（同主题混淆集）**
-- 落点：`scripts/retrieval-eval/corpus/`（27 份中文资料，插件运行时 / 索引 / 任务中心三簇各 8 份 + 1 份总览）、`scripts/retrieval-eval/corpus.json`（42 个用例，分「字面 / 语义 / 区分 / 总览陷阱」四类）、`scripts/Seed-RetrievalCorpus.ps1`（建库 + 上传 + 等 Ready + 写 `corpus.kb.txt`，可重复执行且按文件名跳过已存在的资料）、`scripts/Evaluate-Retrieval.ps1`（新增分类统计、`corpus.kb.txt` 兜底读 ID、以及把 `-Modes vector,lexical,hybrid` 拆成三个模式——之前会当成一个模式名跑）。
+- 落点：`scripts/retrieval-eval/corpus/`（27 份中文资料，插件运行时 / 索引 / 任务中心三簇各 8 份 + 1 份总览）、`scripts/retrieval-eval/corpus.json`（42 个用例，分「字面 / 语义 / 区分 / 总览陷阱」四类）、建库上传脚本（`Seed-RetrievalCorpus.ps1`，2026-11 清理脚本时删除，现需手工建库上传）、`scripts/Evaluate-Retrieval.ps1`（新增分类统计、`corpus.kb.txt` 兜底读 ID、以及把 `-Modes vector,lexical,hybrid` 拆成三个模式——之前会当成一个模式名跑）。
 - 为什么语料要"故意混"：三簇内部共用大量词汇（超时、重试、检查、保留期、回收…），并且每簇都有一份总览文只给模糊答案。这样「哪一份答得对」不再是文件名能不能对上，而是细节能不能被正确资料命中。
 - 基线（本机 5056，Production，真实 bge-small-zh-v1.5 ONNX 向量 + 真实全文索引，top-5，42 个用例）：
 

@@ -22,6 +22,10 @@ project.lock.json
 *.tsbuildinfo
 *.cache
 
+# 本地验证用的隔离实例（独立 pgdata + 端口 + 日志 + 临时密钥）。
+# 里面有整个数据库目录和明文 API Key，绝不能进版本库。
+.verify-todo/
+
 # IDE 用户文件
 *.user
 *.suo
@@ -143,6 +147,51 @@ logs/
 Thumbs.db
 desktop.ini
 ._*
+
+# ---------------------------------------------------------------------------
+# 8. AI 开发辅助文件（不入库、不推送）
+#    这些文件仅服务本地 AI 编程助手与个人开发流程，不随仓库分发：
+#    包含各助手的指令 / 提示词 / 技能配置、临时验证工程与草稿。
+#    AGENTS.md 在本地保留使用，但不提交、不推送到远端。
+# ---------------------------------------------------------------------------
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+.cursorrules
+.clinerules
+.windsurfrules
+.aider.conf.yml
+.aiderignore
+.continue/
+.claude/
+.cursor/
+.codex/
+.gemini/
+.windsurf/
+.specstory/
+.prompts/
+.github/copilot-instructions.md
+.github/instructions/
+.github/prompts/
+.github/agents/
+.github/skills/
+**/*.prompt.md
+**/*.instructions.md
+**/*.agent.md
+**/*.chatmode.md
+**/SKILL.md
+.vscode/mcp.json
+
+# 本地 AI 助手的临时验证工程与草稿（常含绝对路径）
+/harness.csproj
+/harness/
+/tmp-*.cs
+/snippet-*.cs
+/probe-*.cs
+
+# 本地开发记录 / 提案草稿（不随仓库分发）
+/docs/TODO-PLAN.md
+/docs/UPGRADE-PROPOSAL.md
 
 # ---------------------------------------------------------------------------
 # 9. 第三方交接报告：里面常带真实令牌 / 数据库口令 / MCP 密钥

@@ -1,6 +1,6 @@
 ﻿# 知间-本地知识库 桌面壳（Electron sidecar）
 
-原生 Electron 主进程 + .NET API sidecar。**不**使用 Electron.NET：`ElectronNET.Core` 目前只有 0.6.0 预览重写版，`ElectronNET.API` 仍停留在 Electron 23，均无法作为 .NET 10 + 现代 Electron 的稳定基线（详见 `docs/PHASE0-BASELINE.md`）。sidecar 方案保持 REST/MCP 契约不变。
+原生 Electron 主进程 + .NET API sidecar。**不**使用 Electron.NET：`ElectronNET.Core` 只有 0.6.0 预览重写版，`ElectronNET.API` 停留在 Electron 23，均无法作为 .NET 10 + 现代 Electron 的稳定基线（阶段 0 的实测记录已随 `docs/PHASE0-BASELINE.md` 于 2026-11 清理）。sidecar 方案保持 REST/MCP 契约不变。
 
 > 这是项目**唯一**的桌面壳。旧的 Photino 桌面工程（`MyFirstMafAgent.Desktop`）与 Velopack 打包已删除；“回滚路径”现在只剩下控制台入口（`Zhijian.Api.exe`）。
 

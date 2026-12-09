@@ -62,8 +62,11 @@ MyFirstMafAgent/
 ├─ scripts/                             # 发布、架构检查、基线与桌面契约脚本
 └─ FrontEnd/myfist-agent/               # Vue 3 + TypeScript + Vite 前端
    └─ src/
-	  ├─ App.vue                        # 页面状态与视图切换
-	  ├─ services/api.ts                # HTTP API 客户端
+	  ├─ App.vue                        # 布局、导航与生命周期（业务状态在 composables/）
+	  ├─ services/api.ts                # API 统一出口（只做再导出）
+	  ├─ services/api/http.ts           # 请求层：地址拼接、错误解析、超时、取消
+	  ├─ services/api/*.ts              # 按业务划分：knowledge/companion/agent/settings/study/backup/avatar/jobs/plugins
+	  ├─ composables/                   # 各领域状态与动作（资料、笔记、问答、检索、打卡…）
 	  ├─ components/                    # 总览、资料、笔记、问答、伴侣等页面
 	  └─ types.ts                       # 前端页面数据类型
 ```
@@ -138,6 +141,7 @@ MyFirstMafAgent/
 | `Application/Chats/ChatHistoryService.cs` | 聊天历史回读用例：来源名规范化（写错报错而非返回空）、条数夹紧、错误说人话。 |
 | `Infrastructure/Persistence/SqlSugarChatHistoryStore.cs` | 用一条 `UNION ALL` 合并三张会话表与导入记录表的只读视图；LIKE 元字符转义、命中处截取上下文。 |
 | `Mcp/ChatHistoryMcpTools.cs` | MCP 工具 `list_chat_sessions` 与 `chat_search_history`（`chat:read`）。 |
+| `Mcp/TodoMcpTools.cs` | MCP 工具 `todo_list` / `todo_create` / `todo_update` / `todo_snooze`（`todo:read` / `todo:write`）。`todo_update` 是部分更新，用户输入错误回 `{"error":"…"}` 而不是抛异常。 |
 | `Infrastructure/PortablePostgres/PortablePostgresHost.cs` | 便携 PostgreSQL 的完整生命周期：定位 `bin`、`initdb` 初始化、`pg_ctl start` 启动、等就绪、创建数据库并执行 `CREATE EXTENSION IF NOT EXISTS vector`、退出时 `pg_ctl stop`。 |
 | `Infrastructure/PortablePostgres/PortablePostgresOptions.cs` | 便携数据库配置：`Enabled`、外部连接串优先策略与预检超时、`bin` 目录、端口、根目录、数据目录、账号、启动/停止超时、退出时是否停止。 |
 | `Infrastructure/PortablePostgres/PgProcessRunner.cs` | 运行 `pg_ctl` / `initdb` 并把输出重定向到文件（不能用管道，否则 `postgres.exe` 继承写端、父进程等不到 EOF），读日志尾部拼进异常信息。 |
@@ -166,6 +170,30 @@ MyFirstMafAgent/
 | `Domain/Knowledge/KnowledgeBaseDefaults.cs` | 默认知识库 ID 与名称常量：既是「未指定知识库」的兜底目标，也是唯一不允许删除的知识库。 |
 | `Domain/Knowledge/IKnowledgeBaseMaintenanceStore.cs` | 知识库整体删除端口与删除结果统计，避免应用层依赖持久化实现。 |
 | `Application/Knowledge/KnowledgeBaseDeletionService.cs` | 删除知识库：先拒默认库、再删数据库、最后删磁盘目录；两项顺序不可颠倒（文件系统不在事务里）。 |
+| `Domain/Knowledge/ActivityModels.cs` | 活跃度报告的领域模型（三类信号、计数、专题活跃度、每日序列、口径提示）与只读查询端口 `IActivityQuery`。 |
+| `Domain/Knowledge/ActivityAggregator.cs` | 活跃度的纯函数：窗口切分、加权打分（提问×3/笔记×2/资料×1）、趋势判断（样本太小不下结论）、每日序列补齐、口径提示。可脱库穷举测试。 |
+| `Domain/Knowledge/ActivityAttribution.cs` | 「把活动归到哪个专题」的规则：提问按答案引用投票，笔记回退到引用资料；拿不准一律未归类。 |
+| `Application/Knowledge/KnowledgeActivityService.cs` | 活跃度用例编排：注入时钟与时区，读原始数据后交给聚合器；知识库不存在返回 null（端点映射 404）。当前不依赖模型。 |
+| `Infrastructure/Persistence/SqlSugarActivityStore.cs` | 活跃度的只读查询实现：资料/笔记/提问（含下一条助手消息的引用）/专题/打卡；时间一律取 epoch 毫秒以避开 Npgsql 的类型映射坑。 |
+| `Domain/Knowledge/GraphModels.cs` | 知识图谱的领域模型（节点类型、边类型、节点/边/截断说明/提示）与只读查询端口 `IKnowledgeGraphQuery`。 |
+| `Domain/Knowledge/GraphBuilder.cs` | 图谱的纯函数：预算分配（专题 → 笔记 → 资料）、被引用资料优先保留、三类边、相似边贪心 top-K、截断/孤岛/空专题提示；含 `GraphVectors.Cosine`。可脱库穷举测试。 |
+| `Application/Knowledge/KnowledgeGraphService.cs` | 图谱用例编排：规范化参数、读原始数据、交给构建器；知识库不存在返回 null（端点映射 404）。不参与任何检索。 |
+| `Infrastructure/Persistence/SqlSugarKnowledgeGraphStore.cs` | 图谱的只读查询实现：Ready 资料、笔记、专题、Active Index，以及按 `avg(embedding)` 聚合的资料重心；重心查询失败时降级为空（只是没有相似边，不报 500）。 |
+| `Domain/Knowledge/ProfileModels.cs` | 学习画像的领域模型（专题角色、专题条目、画像主体）与快照存储端口 `ILearningProfileStore`。 |
+| `Domain/Knowledge/ProfileBuilder.cs` | 画像的纯函数：从活跃度报告提炼专题条目、判定主攻 / 休眠角色、算未归类占比、生成人话总结（不做任何模型调用）。 |
+| `Application/Knowledge/LearningProfileService.cs` | 画像用例编排：读最新快照（没有则现算不落库）、重建并落库、列历史快照。时钟与时区可注入。 |
+| `Application/Knowledge/ProfileRebuildJobHandler.cs` | `profile.rebuild` 任务：重建所有知识库的当日画像并顺手清理 400 天前的快照；`ProfileRebuildJobFeeder` 在本地 03:00 后按日期幂等入队。 |
+| `Infrastructure/Persistence/SqlSugarLearningProfileStore.cs` | 画像快照存储：`learning_profiles` 表（按知识库 + 本地日期唯一），主体存 JSON 文本；过期清理走参数化 SQL（SqlSugar 表达式翻译不支持 `string.Compare`）。 |
+| `Application/Todos/TodoPlanService.cs` | 学习计划（N4）：把画像渲染成提示词里的事实块（含 focus / trend / 占比与未归类占比）→ 模型排期 → 用 `TodoDraftParser` 出草稿。永不写库；画像为空时拒绝生成（409）。 |
+| `Domain/Knowledge/EntityModels.cs` | 概念实体（N5）的领域模型：状态（active/merged/blocked）、规模口径 `EntityLimits`、实体与候选/命中/写入结果/构图用实体与共现对，以及仓储端口 `IEntityRepository`。 |
+| `Domain/Knowledge/EntityNames.cs` | 实体名归一化：只做去首尾标点 / 压空白 / 拉丁小写 / 长度与“必须含字母或汉字”校验；刻意**不做**去复数、同义词、编辑距离——那会把两个不同的概念合成一个。 |
+| `Domain/Knowledge/EntityDirectory.cs` | 「这个名字归哪个实体」的判定表：命中已有 / 需要新建 / 被屏蔽；**必须跟随合并链**（A→B→C），成环或超过 8 跳即拒绝。纯内存，可脱库穷举测试。 |
+| `Domain/Knowledge/EntityExtractionParser.cs` | 解析模型输出：容错 Markdown 围栏、裸数组、`{"entities":[…]}`、键名大小写、别名给成逗号串；丢弃空名/单字/纯数字/纯符号；同名合并别名。 |
+| `Domain/Knowledge/EntityMentionAggregator.cs` | 把“每个切片各抽了一批”聚合成“这份资料命中了哪些实体”：当按不同切片去重计数、同名归一合并、被屏蔽跳过、单份资料上限。 |
+| `Application/Knowledge/EntityExtractionService.cs` | 抽取用例：读已发布切片 → 每 6 个切片调一次模型 → 解析 → 聚合 → 先删后插写库；模型不可用时抛不可重试异常。 |
+| `Application/Knowledge/EntityExtractionJobHandler.cs` | `entity.extract` 任务：模型未配置/输出不可解析标为**不可重试**（重试只会白烧额度）。 |
+| `Application/Knowledge/EntityService.cs` | 实体用例编排：列表、改名、加别名、合并、屏蔽/还原，以及按资料排抽取任务（幂等键带内容版本）。 |
+| `Infrastructure/Persistence/SqlSugarEntityStore.cs` | 实体存储：`kb_entities` / `kb_entity_mentions` / `kb_entity_extractions`；计数用 GROUP BY 现算而不冗余存；共现走自连接 SQL，不把提及行拉进内存。 |
 | `Persistence/KnowledgeChatStore.cs` | 知识库问答会话及消息持久化和历史管理（含引用与答案元数据列）。 |
 | `Persistence/KnowledgeChatCitations.cs` | 引用元数据模型（引用 / 检索上下文 / 答案元数据）与 JSON 编解码。 |
 | `Domain/Notes/NoteSource.cs` | 笔记引用的一条资料依据（资料 ID / 文件名 / 切片序号 / 相似度 / 片段）。 |
@@ -211,7 +239,7 @@ ASP.NET Core 10 Minimal API
 
 开发环境映射 OpenAPI JSON 与 Scalar 页面：`/openapi/v1.json`、`/scalar/v1`。两者仅在 Development 环境开启。
 
-前端以 `App.vue` 管理当前页面、知识库选择和问答数据；各视图由独立 Vue 组件实现（`components/` 下按页面命名，如 `JobsView.vue`、`PluginsView.vue`、`McpClientsView.vue`、`LibraryView.vue`）；`services/api.ts` 统一封装 API 请求。前后端通过 HTTP/JSON 通信，问答接口当前返回完整响应，不使用 SSE 流式传输；唯一的 SSE 是任务中心的 `/api/jobs/stream`（单向进度推送，断开自动退回轮询）。插件的安装、授权、配置（按 manifest 的 JSON Schema 渲染）、作用域、同步与审计全在 `PluginsView.vue` 里完成，不需要 curl。外部 AI 工具接入（MCP 客户端）同理集中在 `McpClientsView.vue`：新建客户端、勾选能力与工具白名单、限定可见知识库、轮换密钥、查看调用统计与审计，入口在设置页“AI 工具与 MCP”卡片。
+前端以 `App.vue` 管理当前页面与知识库选择，各领域状态落在 `composables/` 下（如 `useKnowledgeBases`、`useStudy`、`useKnowledgeChat`），各视图由独立 Vue 组件实现（`components/` 下按页面命名，如 `JobsView.vue`、`PluginsView.vue`、`McpClientsView.vue`、`LibraryView.vue`）；`services/api.ts` 是 API 统一出口，内部按业务拆到 `services/api/` 下的多个模块，所有 HTTP 请求经过 `services/api/http.ts` 的 `request`/`sendRequest`（地址拼接、错误解析、超时与取消只实现一次）。前后端通过 HTTP/JSON 通信，问答支持 SSE 流式输出与手动中止；唯一的 SSE 是任务中心的 `/api/jobs/stream`（单向进度推送，断开自动退回轮询）。插件的安装、授权、配置（按 manifest 的 JSON Schema 渲染）、作用域、同步与审计全在 `PluginsView.vue` 里完成，不需要 curl。外部 AI 工具接入（MCP 客户端）同理集中在 `McpClientsView.vue`：新建客户端、勾选能力与工具白名单、限定可见知识库、轮换密钥、查看调用统计与审计，入口在设置页“AI 工具与 MCP”卡片。
 
 ## 4. 核心业务流程
 
@@ -501,6 +529,16 @@ Embedding 与聊天模型采用分离配置：切换本地/云端聊天模型不
 | `GET` | `/api/health` | 检查 API 与 PostgreSQL 连接。 |
 | `GET` / `POST` | `/api/knowledge-bases` | 列出/创建知识库。 |
 | `DELETE` | `/api/knowledge-bases/{knowledgeBaseId}` | 删除知识库及其全部从属数据（资料、切片、向量、笔记、专题、问答历史），并清理磁盘资料目录；默认知识库拒绝删除（409）。 |
+| `GET` | `/api/knowledge-bases/{knowledgeBaseId}/activity?days=30` | 活跃度报告：近 N 天按专题汇总的提问/笔记/资料计数、趋势、每日序列、未归类与口径提示（`days` 1–365，越界 400）。 |
+| `GET` | `/api/knowledge-bases/{knowledgeBaseId}/graph` | 知识图谱：资料/笔记/专题节点 + 专题归属、笔记引用、向量相似三类边 + 截断说明与口径提示（`maxNodes` 10–1000、`threshold` 0–1 不含端点、`maxNeighbors` 1–10，越界 400）。只用于展示，不参与检索。 |
+| `GET` | `/api/knowledge-bases/{knowledgeBaseId}/profile?days=30&rebuild=false` | 学习画像：从活跃度报告提炼出的专题角色、占比、趋势、未归类占比与人话总结。默认读当日快照，窗口不匹配或没有快照则现算（不落库）；`rebuild=true` 重建并落库（`days` 1–365，越界 400）。 |
+| `GET` | `/api/knowledge-bases/{knowledgeBaseId}/profile/snapshots?limit=30` | 历史画像快照（日期倒序），用于趋势展示与排查（`limit` 1–400，越界 400）。 |
+| `GET` | `/api/knowledge-bases/{knowledgeBaseId}/entities?includeInactive=false` | 列出概念实体（默认只返回 `active`；`includeInactive=true` 含已合并/已屏蔽）。知识库不存在 404。 |
+| `POST` | `/api/knowledge-bases/{knowledgeBaseId}/entities/extract?force=false` | 按资料排实体抽取任务，返回 `{queued, skipped, total}`。`force=true` 连内容版本未变的资料也重抽。 |
+| `POST` | `/api/entities/{entityId}/rename` | 改名（`{name}`）；旧名字自动降级为别名。归一后与别的实体重名则 409。 |
+| `POST` | `/api/entities/{entityId}/aliases` | 追加别名（`{aliases:[…]}`）；别名重名或超上限 409。 |
+| `POST` | `/api/entities/{entityId}/merge` | 把 `{sourceId}` 合进路由里的实体；source 变成“路标”，不再显示但名字仍占位。非法目标 409。 |
+| `POST` | `/api/entities/{entityId}/blocked` | 屏蔽 / 取消屏蔽（`{blocked}`）。“删除”就是屏蔽，避免下次抽取复活。 |
 | `GET` / `POST` | `/api/embedding-specs` | 列出/注册向量模型规格。 |
 | `POST` | `/api/embedding-specs/import-local` | multipart 导入本地 ONNX 模型（`modelFile` + `tokenizerFile`），自动识别维度并验证推理。 |
 | `POST` | `/api/embedding-specs/register-cloud` | 注册 OpenAI 兼容向量模型，注册前调用一次 `/embeddings` 验证。 |
@@ -714,8 +752,8 @@ powershell -ExecutionPolicy Bypass -File scripts\Evaluate-Retrieval.ps1 -Modes v
 #### 同主题混淆语料（T-3）
 
 ```powershell
-# 建库 + 上传 27 份资料 + 等 Ready，并把知识库 ID 写进 corpus.kb.txt（可重复执行，按文件名跳过已存在的）
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Seed-RetrievalCorpus.ps1
+# 建库 + 上传 27 份资料 + 等 Ready，并把知识库 ID 写进 corpus.kb.txt（原 scripts\Seed-RetrievalCorpus.ps1 已于 2026-11 清理，
+# 现在需在界面上手工建库上传，然后把知识库 GUID 写进 scripts\retrieval-eval\corpus.kb.txt）
 
 # corpus.json 故意把 knowledgeBaseId 留空，由同目录的 corpus.kb.txt 提供
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Evaluate-Retrieval.ps1 -Fixture scripts\retrieval-eval\corpus.json -Modes vector,lexical,hybrid,rerank

@@ -748,6 +748,105 @@
 .note-editor-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; color: #a4aca6; font-size: 8px; }
 .note-editor-foot > div { display: flex; gap: 7px; }
 
+/* —— 笔记正文 Markdown：工具栏 / 预览 / 渲染样式 —— */
+.note-body-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.note-body-head > span { color: #88958b; font-size: 9px; font-weight: 600; }
+.note-body-tabs { display: inline-flex; gap: 4px; }
+.note-body-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border: 1px solid #e6ece5;
+  border-radius: 999px;
+  color: #8a978d;
+  background: #fff;
+  font-size: 8px;
+  cursor: pointer;
+}
+.note-body-tab:hover { border-color: #d9e5db; color: #3f7a5e; }
+.note-body-tab.active { border-color: #cfe3d6; color: #3f7a5e; background: #f1f8f2; }
+.note-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 5px;
+  border: 1px solid #e5ebe4;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  background: #fbfcfa;
+}
+.note-toolbar-button {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: #7d8b82;
+  background: transparent;
+  cursor: pointer;
+}
+.note-toolbar-button:hover { border-color: #d9e5db; color: #3f7a5e; background: #fff; }
+.note-body-field textarea { border-top-left-radius: 0; border-top-right-radius: 0; }
+.note-markdown {
+  max-height: 320px;
+  overflow: auto;
+  padding: 11px 12px;
+  border: 1px solid #e5ebe4;
+  border-radius: 8px;
+  color: #4d5d54;
+  background: #fff;
+  font-size: 10px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.note-markdown em { color: #a4aca6; font-style: normal; }
+.note-markdown > div > :first-child { margin-top: 0; }
+.note-markdown h1, .note-markdown h2, .note-markdown h3,
+.note-markdown h4, .note-markdown h5, .note-markdown h6 {
+  margin: 12px 0 6px;
+  color: #3c4a42;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.note-markdown h1 { font-size: 15px; }
+.note-markdown h2 { font-size: 14px; }
+.note-markdown p { margin: 6px 0; }
+.note-markdown ul, .note-markdown ol { margin: 6px 0; padding-left: 18px; }
+.note-markdown li { margin: 2px 0; }
+.note-markdown blockquote {
+  margin: 8px 0;
+  padding: 4px 9px;
+  border-left: 2px solid #cfe3d6;
+  color: #6d7d73;
+  background: #f7faf7;
+}
+.note-markdown code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  color: #4f6b5a;
+  background: #f2f6f2;
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-size: 9px;
+}
+.note-markdown pre {
+  margin: 8px 0;
+  padding: 9px 10px;
+  overflow: auto;
+  border: 1px solid #eef3ee;
+  border-radius: 8px;
+  background: #f7faf7;
+}
+.note-markdown pre code { padding: 0; background: transparent; white-space: pre; }
+.note-markdown table { width: 100%; margin: 8px 0; border-collapse: collapse; font-size: 9px; }
+.note-markdown th, .note-markdown td { padding: 5px 7px; border: 1px solid #e6ece5; text-align: left; }
+.note-markdown th { color: #5d6c63; background: #f6faf7; font-weight: 600; }
+.note-markdown hr { height: 1px; margin: 12px 0; border: 0; background: #e6ece5; }
+.note-markdown a { color: #397c65; text-decoration: underline; text-underline-offset: 2px; }
+.note-markdown del { color: #9aa59e; }
+
 /* —— 原文阅读器 —— */
 .reader-scrim {
   position: fixed;

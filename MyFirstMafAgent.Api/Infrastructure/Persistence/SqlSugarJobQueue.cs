@@ -265,6 +265,9 @@ public sealed class SqlSugarJobQueue(
                     Status = JobStatuses.Cancelled,
                     ProgressMessage = "已取消",
                     LastError = message,
+                    // 失败/取消时必须清掉上一轮的结果：同一任务可能已经成功过一次（补投器重新武装），
+                    // 留着旧 Result 会让界面同时显示“已失败”和一段看似成功的执行结果。
+                    Result = null,
                     CompletedAt = now,
                     LeaseUntil = null,
                     WorkerId = null,
@@ -288,8 +291,10 @@ public sealed class SqlSugarJobQueue(
                 .SetColumns(job => new JobSchemaEntity
                 {
                     Status = JobStatuses.Queued,
+                    Progress = 0,
                     ProgressMessage = $"将在 {backoff} 秒后重试（第 {entity.Attempts + 1} 次）",
                     LastError = message,
+                    Result = null,
                     NextRunAt = now.AddSeconds(backoff),
                     LeaseUntil = null,
                     WorkerId = null,
@@ -312,6 +317,7 @@ public sealed class SqlSugarJobQueue(
                 Status = JobStatuses.Failed,
                 ProgressMessage = "已失败",
                 LastError = message,
+                Result = null,
                 CompletedAt = now,
                 LeaseUntil = null,
                 WorkerId = null,

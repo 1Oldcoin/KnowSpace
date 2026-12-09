@@ -285,7 +285,25 @@ public sealed class JobScheduler(
         Task<string?> execution;
         try
         {
-            execution = handler.ExecuteAsync(context, cancellation.Token);
+            // 处理器必须跑在**独立执行上下文**里。
+            // 否则它会与槽位的领取/心跳共用同一条 SqlSugar 连接：解析期间写入内容版本的事务
+            // 会和心跳的 UPDATE 挤在一起，SqlSugar 内部的参数/结果列表被并发改坏后，
+            // 抛出来的是与业务毫无关系的内部异常（实测：ArgumentOutOfRangeException: index）。
+            //
+            // 这个上下文只活一个任务，但连接同样是缓存进去的：执行结束必须自己还回连接池，
+            // 否则答案就变成“每个任务留一条连接等 GC”，长跑后又会把池子耗干。
+            var jobToken = cancellation.Token;
+            execution = BackgroundLoop.RunIsolatedAsync(async token =>
+            {
+                try
+                {
+                    return await handler.ExecuteAsync(context, token);
+                }
+                finally
+                {
+                    connectionReleaser.Release();
+                }
+            }, jobToken);
         }
         catch (Exception exception)
         {

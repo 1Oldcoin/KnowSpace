@@ -87,8 +87,8 @@ $spec = $raw | ConvertFrom-Json
 
 $kb = $KnowledgeBaseId
 if ([string]::IsNullOrWhiteSpace($kb)) { $kb = $spec.knowledgeBaseId }
-# Fixtures seeded by Seed-RetrievalCorpus.ps1 leave knowledgeBaseId empty and
-# record the real id next to the fixture, so the harness needs no arguments.
+# Fixtures written for the seeded corpus leave knowledgeBaseId empty and record the
+# real id next to the fixture, so the harness needs no arguments.
 if ([string]::IsNullOrWhiteSpace($kb)) {
     $idFile = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $Fixture).Path) 'corpus.kb.txt'
     if (Test-Path -LiteralPath $idFile) { $kb = ([System.IO.File]::ReadAllText($idFile)).Trim() }

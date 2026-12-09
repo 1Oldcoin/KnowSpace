@@ -173,8 +173,7 @@ public sealed class SqlSugarIndexStore(SqlSugarScope database) : IKnowledgeIndex
         if (index.Status is KnowledgeIndexStatuses.Building)
             throw new InvalidOperationException("A building index cannot be activated before its consistency check passes.");
 
-        await database.Ado.BeginTranAsync();
-        try
+        return await DatabaseTransaction.UseTransactionAsync(database, async () =>
         {
             var now = DateTimeOffset.UtcNow;
             var binding = await database.Queryable<ActiveIndexSchemaEntity>()
@@ -192,7 +191,6 @@ public sealed class SqlSugarIndexStore(SqlSugarScope database) : IKnowledgeIndex
                     await database.Updateable(previous).ExecuteCommandAsync(cancellationToken);
                 }
             }
-
             index.Status = KnowledgeIndexStatuses.Active;
             index.ActivatedAt = now;
             index.RetiredAt = null;
@@ -222,16 +220,10 @@ public sealed class SqlSugarIndexStore(SqlSugarScope database) : IKnowledgeIndex
                 await database.Updateable(binding).ExecuteCommandAsync(cancellationToken);
             }
 
-            await database.Ado.CommitTranAsync();
             return new ActiveIndex(index.KnowledgeBaseId, index.Id, index.EmbeddingSpecId,
                 index.EmbeddingFingerprint, index.Dimensions, KnowledgeIndexStatuses.Active,
                 index.LastAppliedEventId);
-        }
-        catch
-        {
-            await database.Ado.RollbackTranAsync();
-            throw;
-        }
+        });
     }
 
     public async Task<ActiveIndex?> RollbackAsync(Guid knowledgeBaseId, DateTimeOffset retiredAfter, CancellationToken cancellationToken)
@@ -275,10 +267,8 @@ public sealed class SqlSugarIndexStore(SqlSugarScope database) : IKnowledgeIndex
         return rows.Select(ToIndex).ToList();
     }
 
-    public async Task DeleteAsync(Guid indexId, CancellationToken cancellationToken)
-    {
-        await database.Ado.BeginTranAsync();
-        try
+    public async Task DeleteAsync(Guid indexId, CancellationToken cancellationToken) =>
+        await DatabaseTransaction.UseTransactionAsync(database, async () =>
         {
             await database.Deleteable<IndexVectorSchemaEntity>()
                 .Where(item => item.IndexId == indexId)
@@ -297,14 +287,8 @@ public sealed class SqlSugarIndexStore(SqlSugarScope database) : IKnowledgeIndex
             await database.Deleteable<KnowledgeIndexSchemaEntity>()
                 .Where(item => item.Id == indexId)
                 .ExecuteCommandAsync(cancellationToken);
-            await database.Ado.CommitTranAsync();
-        }
-        catch
-        {
-            await database.Ado.RollbackTranAsync();
-            throw;
-        }
-    }
+            return true;
+        });
 
     public async Task DeleteIndexVectorsAsync(Guid indexId, CancellationToken cancellationToken)
     {
@@ -333,8 +317,7 @@ public sealed class SqlSugarIndexStore(SqlSugarScope database) : IKnowledgeIndex
     {
         if (vectors.Count == 0) return;
 
-        await database.Ado.BeginTranAsync();
-        try
+        await DatabaseTransaction.UseTransactionAsync(database, async () =>
         {
             var chunkIds = vectors.Select(item => item.ChunkId).ToList();
             for (var offset = 0; offset < chunkIds.Count; offset += 500)
@@ -360,13 +343,8 @@ public sealed class SqlSugarIndexStore(SqlSugarScope database) : IKnowledgeIndex
                 }).ExecuteCommandAsync(cancellationToken);
             }
 
-            await database.Ado.CommitTranAsync();
-        }
-        catch
-        {
-            await database.Ado.RollbackTranAsync();
-            throw;
-        }
+            return true;
+        });
     }
 
     public async Task<IReadOnlyList<RetrievedChunk>> SearchAsync(

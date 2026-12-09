@@ -8,11 +8,24 @@ using MyFirstMafAgent.Api.Domain.Knowledge;
 namespace MyFirstMafAgent.Api.Models;
 
 /// <summary>单个 ONNX 向量模型的运行参数；每个向量规格持有独立实例。</summary>
+/// <param name="ModelDirectory">模型目录；可以是绝对路径，也可以是相对内容根（或程序目录）的相对路径。</param>
+/// <param name="Dimensions">期望的向量维度，必须与模型 last_hidden_state 的隐藏维度一致。</param>
+/// <param name="MaxSequenceLength">最大序列长度，超出部分会被截断。</param>
+/// <param name="IntraOpNumThreads">ONNX 推理线程数；0 表示交给运行时默认。</param>
+/// <param name="ContentRootPath">
+/// 应用内容根目录，用于解析相对 <paramref name="ModelDirectory"/>。
+/// <para>
+/// 为什么不能只用 <see cref="AppContext.BaseDirectory"/>：<c>ExternalTools</c> 不再随每次构建复制到
+/// <c>bin</c>（那是每个配置、每个引用项目各一份，白占约 1.8 GB），开发运行时模型只在源代码目录里。
+/// 发布产物里内容根与程序目录是同一个位置，先找内容根不影响已发布行为。
+/// </para>
+/// </param>
 public sealed record LocalOnnxEmbeddingSettings(
     string ModelDirectory,
     int Dimensions,
     int MaxSequenceLength,
-    int IntraOpNumThreads);
+    int IntraOpNumThreads,
+    string? ContentRootPath = null);
 
 public sealed class LocalOnnxEmbeddingService(LocalOnnxEmbeddingSettings settings) : IEmbeddingGenerator, IDisposable
 {
@@ -25,6 +38,11 @@ public sealed class LocalOnnxEmbeddingService(LocalOnnxEmbeddingSettings setting
     {
         if (string.IsNullOrWhiteSpace(text))
             throw new ArgumentException("Embedding input cannot be empty.", nameof(text));
+
+        // BertNormalizer 内部会用 ICU 做归一化，遇到 Unicode 非字符（例如 PDF/字体带进来的 U+FDE2）
+        // 或孤立代理项直接抛 ArgumentException。不清洗的话，一条脏切片会让索引重放的检查点永远前进不了，
+        // 每 2 秒重算整篇资料的向量，CPU 被长期打满（2026-11-28 实机故障）。
+        text = TextSanitizer.RemoveUnsafeCodePoints(text);
 
         await inferenceLock.WaitAsync(cancellationToken);
         try
@@ -44,9 +62,7 @@ public sealed class LocalOnnxEmbeddingService(LocalOnnxEmbeddingSettings setting
         if (session is not null) return;
 
         var options = settings;
-        var modelDirectory = Path.IsPathRooted(options.ModelDirectory)
-            ? options.ModelDirectory
-            : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, options.ModelDirectory));
+        var modelDirectory = ResolveModelDirectory(options.ModelDirectory, options.ContentRootPath);
         var modelPath = Path.Combine(modelDirectory, "model.onnx");
         var tokenizerPath = Path.Combine(modelDirectory, "tokenizer.json");
         if (!File.Exists(modelPath))
@@ -68,6 +84,28 @@ public sealed class LocalOnnxEmbeddingService(LocalOnnxEmbeddingSettings setting
             throw new InvalidDataException($"The ONNX model output dimension does not match Embedding:Dimensions ({options.Dimensions}).");
         }
         session = loadedSession;
+    }
+
+    /// <summary>
+    /// 解析模型目录：绝对路径直接使用；相对路径先按内容根找，找不到再回退到程序目录。
+    /// <para>
+    /// 发布产物里两者相同；开发时内容根是源代码目录（只有那里有 ExternalTools），
+    /// 程序目录是 bin（构建不再复制模型）。回退顺序保证两种布局都能工作。
+    /// </para>
+    /// </summary>
+    /// <param name="configured">配置的模型目录。</param>
+    /// <param name="contentRoot">内容根目录；可为空。</param>
+    private static string ResolveModelDirectory(string configured, string? contentRoot)
+    {
+        if (Path.IsPathRooted(configured)) return configured;
+
+        if (!string.IsNullOrWhiteSpace(contentRoot))
+        {
+            var fromContentRoot = Path.GetFullPath(Path.Combine(contentRoot, configured));
+            if (Directory.Exists(fromContentRoot)) return fromContentRoot;
+        }
+
+        return Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, configured));
     }
 
     /// <summary>读取 ONNX 模型 last_hidden_state 的隐藏维度，用于导入时自动识别向量维度。</summary>

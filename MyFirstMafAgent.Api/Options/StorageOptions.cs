@@ -4,7 +4,10 @@ public sealed class StorageOptions
 {
     public const string SectionName = "Storage";
 
-    public string RootPath { get; set; } = "App_Data/uploads";
+    /// <summary>上传目录的默认相对路径；备份/恢复在未配置时用它推导数据根。</summary>
+    public const string DefaultRootPath = "App_Data/uploads";
+
+    public string RootPath { get; set; } = DefaultRootPath;
     public long MaxFileSizeBytes { get; set; } = 52_428_800;
     public long MaxVideoFileSizeBytes { get; set; } = 5_368_709_120;
 

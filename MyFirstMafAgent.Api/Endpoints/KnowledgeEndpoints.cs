@@ -5,6 +5,7 @@ using MyFirstMafAgent.Api.Application.Settings;
 using MyFirstMafAgent.Api.Chats;
 using MyFirstMafAgent.Api.Contracts;
 using MyFirstMafAgent.Api.Documents;
+using MyFirstMafAgent.Api.Domain.Knowledge;
 using MyFirstMafAgent.Api.Persistence;
 
 namespace MyFirstMafAgent.Api.Endpoints;
@@ -68,6 +69,103 @@ public static class KnowledgeEndpoints
             var id = knowledgeBaseId ?? KnowledgeBaseStore.DefaultKnowledgeBaseId;
             if (await store.GetKnowledgeBaseAsync(id, cancellationToken) is null) return Results.NotFound();
             return Results.Ok(await store.ListDocumentsAsync(id, cancellationToken));
+        });
+
+        // 活跃度报告：回答「最近在存什么、在问什么」。纯统计，不调模型，失败不影响其它接口。
+        // 窗口由 days 控制（默认 30，上限 365），越界直接 400 而不是悄悄夹紧——
+        // 调用方传 400 天却拿到 365 天的数据，比报错更难发现。
+        knowledgeBaseRoutes.MapGet("/{knowledgeBaseId:guid}/activity", async (
+            Guid knowledgeBaseId,
+            int? days,
+            KnowledgeActivityService activity,
+            CancellationToken cancellationToken) =>
+        {
+            var windowDays = days ?? KnowledgeActivityService.DefaultWindowDays;
+            if (windowDays < 1 || windowDays > KnowledgeActivityService.MaxWindowDays)
+                return Results.BadRequest(new
+                {
+                    error = $"days 必须在 1 到 {KnowledgeActivityService.MaxWindowDays} 之间。"
+                });
+
+            var report = await activity.GetAsync(knowledgeBaseId, windowDays, cancellationToken);
+            return report is null
+                ? Results.NotFound(new { error = "知识库不存在。" })
+                : Results.Ok(report);
+        });
+
+        // 知识图谱（L1：资料 / 笔记 / 专题）。纯读、纯计算，不调模型，也不参与检索。
+        // 三个查询参数都做了范围校验：越界直接 400，而不是悄悄夹紧后返回一份"看起来正常"的数据。
+        knowledgeBaseRoutes.MapGet("/{knowledgeBaseId:guid}/graph", async (
+            Guid knowledgeBaseId,
+            int? maxNodes,
+            double? threshold,
+            int? maxNeighbors,
+            KnowledgeGraphService graphService,
+            CancellationToken cancellationToken) =>
+        {
+            if (maxNodes is < 10 or > 1000)
+                return Results.BadRequest(new { error = "maxNodes 必须在 10 到 1000 之间。" });
+            if (threshold is <= 0 or >= 1)
+                return Results.BadRequest(new { error = "threshold 必须在 0 与 1 之间（不含端点）。" });
+            if (maxNeighbors is < 1 or > 10)
+                return Results.BadRequest(new { error = "maxNeighbors 必须在 1 到 10 之间。" });
+
+            var options = new GraphBuilder.GraphOptions(
+                maxNodes ?? GraphBuilder.MaxNodes,
+                threshold ?? GraphBuilder.DefaultSimilarityThreshold,
+                maxNeighbors ?? GraphBuilder.MaxSimilarNeighbors);
+
+            var graph = await graphService.GetAsync(knowledgeBaseId, options, cancellationToken);
+            return graph is null
+                ? Results.NotFound(new { error = "知识库不存在。" })
+                : Results.Ok(graph);
+        });
+
+        // 学习画像（N3）：从活跃度报告提炼出的结构化事实，是「学习计划」的唯一事实来源。
+        // 不带 rebuild 时优先读当天快照；窗口变了或还没有快照就现算一份（不落库，避免浏览行为覆盖历史）。
+        knowledgeBaseRoutes.MapGet("/{knowledgeBaseId:guid}/profile", async (
+            Guid knowledgeBaseId,
+            int? days,
+            bool? rebuild,
+            LearningProfileService profiles,
+            CancellationToken cancellationToken) =>
+        {
+            if (days is < 1 or > KnowledgeActivityService.MaxWindowDays)
+                return Results.BadRequest(new
+                {
+                    error = $"days 必须在 1 到 {KnowledgeActivityService.MaxWindowDays} 之间。"
+                });
+
+            if (rebuild == true)
+            {
+                var windowDays = days ?? LearningProfileService.DefaultWindowDays;
+                var rebuilt = await profiles.RebuildAsync(knowledgeBaseId, windowDays, cancellationToken);
+                return rebuilt is null
+                    ? Results.NotFound(new { error = "知识库不存在。" })
+                    : Results.Ok(rebuilt);
+            }
+
+            var profile = await profiles.GetAsync(knowledgeBaseId, days, cancellationToken);
+            return profile is null
+                ? Results.NotFound(new { error = "知识库不存在。" })
+                : Results.Ok(profile);
+        });
+
+        // 历史快照：给趋势展示与排查用（"上周的画像说我在学什么"）。
+        knowledgeBaseRoutes.MapGet("/{knowledgeBaseId:guid}/profile/snapshots", async (
+            Guid knowledgeBaseId,
+            int? limit,
+            LearningProfileService profiles,
+            CancellationToken cancellationToken) =>
+        {
+            if (limit is < 1 or > 400)
+                return Results.BadRequest(new { error = "limit 必须在 1 到 400 之间。" });
+
+            var snapshots = await profiles.ListSnapshotsAsync(
+                knowledgeBaseId,
+                limit ?? 30,
+                cancellationToken);
+            return Results.Ok(snapshots);
         });
 
         documentRoutes.MapGet("/{documentId:guid}", async (
@@ -403,8 +501,63 @@ public static class KnowledgeEndpoints
                 request.EnableToolCalling, request.EnableWebSearch, request.EnableFileAccess);
             return result is null ? Results.NotFound() : Results.Ok(result);
         });
-    }
 
+        // 流式问答：只有正文增量，引用与诊断等「收了尾才有意义」的信息不进流，
+        // 前端在 done 之后重新拉一次会话消息即可拿到引用（与非流式落库同一份数据）。
+        historyRoutes.MapPost("/{sessionId:guid}/chat/stream", async (
+            Guid knowledgeBaseId,
+            Guid sessionId,
+            KnowledgeChatRequest request,
+            KnowledgeChatStore sessions,
+            KnowledgeChatStreamingService streaming,
+            HttpContext context) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Message)) return Results.BadRequest(new { error = "Message is required." });
+            if (request.Message.Length > 8_000) return Results.BadRequest(new { error = "单条消息不能超过 8,000 个字符。" });
+
+            var cancellationToken = context.RequestAborted;
+            if (!await sessions.SessionBelongsToKnowledgeBaseAsync(sessionId, knowledgeBaseId, cancellationToken))
+                return Results.NotFound();
+
+            context.Response.ContentType = "text/event-stream; charset=utf-8";
+            context.Response.Headers.CacheControl = "no-cache";
+            // 反代默认会把 SSE 攒成一次性响应。
+            context.Response.Headers["X-Accel-Buffering"] = "no";
+            await context.Response.StartAsync(cancellationToken);
+
+            try
+            {
+                await foreach (var item in streaming.StreamAsync(
+                    knowledgeBaseId,
+                    sessionId,
+                    request.Message.Trim(),
+                    request.EnableToolCalling,
+                    request.EnableWebSearch,
+                    request.EnableFileAccess,
+                    cancellationToken))
+                {
+                    var frame = item.IsFinal
+                        ? System.Text.Json.JsonSerializer.Serialize(new { type = "done", answer = item.Text })
+                        : System.Text.Json.JsonSerializer.Serialize(new { type = "delta", text = item.Text });
+                    await context.Response.WriteAsync("data: " + frame + "\n\n", cancellationToken);
+                    await context.Response.Body.FlushAsync(cancellationToken);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // 用户点「停止生成」或关掉页面：静默结束，不写错误帧、不落库。
+            }
+            catch (Exception exception)
+            {
+                // 响应头已经发出，只能用一帧错误告知；状态码改不了了。
+                var frame = System.Text.Json.JsonSerializer.Serialize(new { type = "error", message = exception.Message });
+                await context.Response.WriteAsync("data: " + frame + "\n\n", CancellationToken.None);
+                await context.Response.Body.FlushAsync(CancellationToken.None);
+            }
+
+            return Results.Empty;
+        });
+    }
     private static string CreateExportFileName(string title)
     {
         var invalidCharacters = Path.GetInvalidFileNameChars();

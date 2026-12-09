@@ -144,10 +144,41 @@ Queued ──claim──► Running ──ok──► Succeeded
 
 - 任务来源：补投器扫 `kb_documents.status = 'Queued'`，幂等键 `document.ingest:{documentId}`。
 - 处理器先 `Queued → Processing` 抢占资料；抢不到就判断资料现状并结束（"已在别处处理/已完成"不是失败）。
-- 解析进度由既有摄取链路写入资料，处理器每 1.2 秒读一次并回写到任务，所以任务进度与资料进度是同一份数据。
+- 解析进度由摄取链路**回调**上报（`KnowledgeIngestionService.ProcessAsync` 的 `DocumentProgressReporter`），
+  同时也照旧写回资料表，所以任务进度与资料进度是同一份数据。
+  处理器**不**在解析期间轮询资料表：轮询与解析跑在同一个执行上下文里，会共用同一条 SqlSugar 连接，
+  正好撞上 `PublishChunksAsync` 的发布事务。
 - 失败：还有重试次数就把资料放回 `Queued` 再抛（下一次尝试才有东西可抢）；次数用尽则资料留在 `Failed`。
+- 任何逃出处理器的异常（进度上报、数据库故障）也会按同一规则释放资料：
+  不再重试就落 `Failed`，否则退回 `Queued`。这样资料不会永久停在 `Processing`，
+  让后续重试全部变成"处理中，无需重复解析"却什么都做不了。
 - 取消：资料标为 `Failed`（原因"任务已被取消"），补投器**不会**自动复活被取消的任务——否则取消等于没取消。
 - 在任务中心对 `document.ingest` 点"重跑"，等价于"重新解析这篇资料"：处理器发现资料是 `Failed` 会先放回队列再抢占。
+
+## 5.1 学习画像重建（`profile.rebuild`）
+
+- 任务来源：`ProfileRebuildJobFeeder` 在**本地时间 03:00 之后**按日期幂等入队，幂等键 `profile.rebuild:{yyyy-MM-dd}`。
+  一个任务重建**所有**知识库的当日画像（知识库是个位数，每库一个任务只会把任务中心刷满同类任务）。
+- 载荷（可选）：`{"knowledgeBaseId":"…","windowDays":30}`，缺省或损坏时按"全部知识库 + 默认窗口"执行——
+  这本身就是安全默认，不该因此让任务失败。
+- 结果：`{"rebuilt":1,"skipped":0,"prunedSnapshots":0,"windowDays":30}`。
+- 重建结束时顺手清理 400 天前的快照（`learning_profiles` 只增不减迟早没人敢删）。
+- **重试耗尽后任务停在 `Failed`，当天不会自动重投**（幂等键已占位）。手动入口是任务中心的「重跑」，
+  这也是「当天画像没更新」的排查第一步。
+
+## 5.2 概念实体抽取（`entity.extract`）
+
+- 任务来源：用户在知识库的图谱页点「抽取概念」→ `POST /api/knowledge-bases/{id}/entities/extract`，
+  按资料逐条入队，幂等键 `entity.extract:{documentId}:{contentVersion}`。
+  内容版本变了才会重新排队，所以重复点不会把任务中心刷满。
+- 载荷：`{"documentId":"…","knowledgeBaseId":"…"}`；结果：`{"created":12,"linked":3,"skippedBlocked":1,"skippedLimit":0}`。
+- 每 6 个切片调一次模型（`MaxChunksPerCall`），拿到候选后**重算**全部统计量：
+  提及次数按切片去重计数，共现在 SQL 里按资料聚合。模型给的次数一律不信。
+- **失败是否可重试**：模型未配置 / 模型返回不可解析时抛 `InvalidOperationException`，标为**不可重试**——
+  重试三次只是把同一笔额度浪费三次。真正的排查入口是设置页的模型配置。
+- 写入采用**先删后插**（替换这份资料的全部命中），所以重跑同一份资料得到同样的结果，不会越抽越多。
+- 被用户屏蔽（`blocked`）的名字在聚合阶段就被跳过，并计入 `skippedBlocked`；
+  这意味着「删除」是稳定的，重跑任务不会让噪音词复活。
 
 ## 6. 配置（`appsettings.json` → `Jobs`）
 

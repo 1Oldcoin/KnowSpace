@@ -80,9 +80,8 @@ Metrics written to the report and printed at the end:
 ### Seed it, then evaluate
 
 ```powershell
-# creates (or reuses) the knowledge base, uploads every .md, waits for Ready,
-# and writes corpus.kb.txt next to the fixture (idempotent: Ready names are skipped)
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Seed-RetrievalCorpus.ps1
+# NOTE: the seeding helper (scripts/Seed-RetrievalCorpus.ps1) was removed in the 2026-11 cleanup.
+# Create the knowledge base in the UI, upload every .md, wait for Ready, then write its id to corpus.kb.txt
 
 # corpus.json leaves knowledgeBaseId empty on purpose: the harness reads corpus.kb.txt
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Evaluate-Retrieval.ps1 `

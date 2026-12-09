@@ -68,6 +68,18 @@ public static class DatabaseInitializer
                     : queue.InitializeAsync(cancellationToken);
             });
 
+            // 待办表：只有接口读写，没有后台 Worker 依赖它，但仍要在端点可用前建好。
+            await Step("todo repository", () => app.Services.GetRequiredService<SqlSugarTodoRepository>()
+                .InitializeAsync(cancellationToken, ensureSchema: !schemaUpToDate));
+
+            // 学习画像快照：夜间任务与画像接口都要读写它。
+            await Step("learning profiles", () => app.Services.GetRequiredService<SqlSugarLearningProfileStore>()
+                .InitializeAsync(cancellationToken, ensureSchema: !schemaUpToDate));
+
+            // 概念实体：实体 / 提及 / 抽取状态三张表，图谱与纠错接口都依赖。
+            await Step("entity store", () => app.Services.GetRequiredService<SqlSugarEntityStore>()
+                .InitializeAsync(cancellationToken, ensureSchema: !schemaUpToDate));
+
             // 用户在设置页面保存的模型配置优先于 appsettings.json。
             var settingsRepository = app.Services.GetRequiredService<SqlSugarSettingsRepository>();
             await Step("settings", async () =>

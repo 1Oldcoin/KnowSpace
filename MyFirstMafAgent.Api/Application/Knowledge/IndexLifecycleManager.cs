@@ -503,8 +503,11 @@ public sealed class IndexLifecycleManager(
         var indexedChunkIds = await vectorStore.GetIndexedChunkIdsAsync(index.Id, documentId, cancellationToken);
         if (indexedChunkIds.SetEquals(currentChunkIds)) return;
 
-        await vectorStore.DeleteDocumentVectorsAsync(index.Id, documentId, cancellationToken);
-        if (chunks.Count == 0) return;
+        if (chunks.Count == 0)
+        {
+            await vectorStore.DeleteDocumentVectorsAsync(index.Id, documentId, cancellationToken);
+            return;
+        }
 
         var vectors = new List<IndexVector>(chunks.Count);
         foreach (var chunk in chunks)
@@ -516,6 +519,10 @@ public sealed class IndexLifecycleManager(
             vectors.Add(new IndexVector(chunk.ChunkId, chunk.DocumentId, chunk.DocumentVersion,
                 chunk.ChunkIndex, embedding));
         }
+
+        // 向量全部算完才替换旧数据。反过来的顺序（先删后算）一旦中途失败，
+        // 下一轮就要对整篇资料重新向量化：一篇几千切片的资料足以把 CPU 长时间打满。
+        await vectorStore.DeleteDocumentVectorsAsync(index.Id, documentId, cancellationToken);
         await vectorStore.UpsertAsync(index.Id, vectors, cancellationToken);
     }
 

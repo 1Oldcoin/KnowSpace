@@ -16,6 +16,12 @@
     <RootNamespace>MyFirstMafAgent.Api</RootNamespace>
     <!-- exe / 任务栏图标（共享 assets 目录） -->
     <ApplicationIcon>..\assets\app.ico</ApplicationIcon>
+    <!--
+      版本号与 desktop-electron/package.json 保持一致，由 scripts/Check-VersionConsistency.ps1
+      在 CI 里校验。后台程序集版本会被写进备份清单（appVersion）与 OpenAPI 文档，
+      留默认的 1.0.0 会让「哪个版本导出的备份」无从判断。
+    -->
+    <Version>1.0.5</Version>
   </PropertyGroup>
 
   <ItemGroup>
@@ -51,9 +57,26 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="ExternalTools\ffmpeg\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Update="ExternalTools\Embedding\bge-small-zh-v1.5\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Update="ExternalTools\pgSQL\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!--
+      只在**发布**时随包输出。以前这三棵目录也设了 CopyToOutputDirectory，结果是：
+        · 每个构建配置的 bin 各多一份副本（API 项目 ~459 MB/配置）；
+        · 引用了 API 项目的测试项目也复制一份（~459 MB/配置）。
+      合计白白占掉约 1.8 GB。
+
+      开发运行时依赖的是“内容根”而不是 bin，所以删掉这份副本不影响 dotnet run：
+        · pgSQL / ffmpeg 走 PlatformRuntime.Resolve*，基准目录是 ContentRootPath；
+        · ONNX 向量模型在 LocalOnnxEmbeddingService 里先找内容根，找不到才回退 BaseDirectory。
+      发布产物（dotnet publish / Publish-Portable.ps1 / Dockerfile）仍然包含这三棵目录。
+    -->
+    <None Update="ExternalTools\ffmpeg\**\*" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="ExternalTools\Embedding\bge-small-zh-v1.5\**\*" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="ExternalTools\pgSQL\**\*" CopyToPublishDirectory="PreserveNewest" />
+
+    <!--
+      Web SDK 默认把 **/*.json、**/*.config 当成 Content，并带 CopyToOutputDirectory=PreserveNewest，
+      所以模型目录里的 tokenizer.json / config.json 会被单独复制进 bin。这里统一改回“只发布”。
+    -->
+    <Content Update="ExternalTools\**\*" CopyToOutputDirectory="Never" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

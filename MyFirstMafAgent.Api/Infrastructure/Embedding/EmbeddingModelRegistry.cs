@@ -13,6 +13,7 @@ namespace MyFirstMafAgent.Api.Infrastructure.Embedding;
 public sealed class EmbeddingModelRegistry(
     IHttpClientFactory httpClientFactory,
     IOptions<EmbeddingOptions> embeddingOptions,
+    IHostEnvironment hostEnvironment,
     ILogger<EmbeddingModelRegistry> logger) : IEmbeddingGeneratorProvider, IDisposable
 {
     private readonly ConcurrentDictionary<string, IEmbeddingGenerator> generators = new(StringComparer.Ordinal);
@@ -35,7 +36,8 @@ public sealed class EmbeddingModelRegistry(
                 spec.MaxSequenceLength,
                 spec.Runtime.IntraOpNumThreads > 0
                     ? spec.Runtime.IntraOpNumThreads
-                    : embeddingOptions.Value.IntraOpNumThreads)),
+                    : embeddingOptions.Value.IntraOpNumThreads,
+                hostEnvironment.ContentRootPath)),
             EmbeddingProviders.OpenAiCompatible => new OpenAiCompatibleEmbeddingGenerator(
                 httpClientFactory.CreateClient("embedding"), spec),
             _ => throw new NotSupportedException($"Unsupported embedding provider '{spec.Provider}'.")

@@ -85,7 +85,7 @@ SSH 隧道或直接开端口同样可行，见 §3.7；TLS 的三条实现路径
 
 ### 2.3 顺手做过的其它加固
 
-- 插件运行时：AppContainer / bubblewrap 隔离、清单签名校验、权限授予、调用配额、审计。
+- 插件运行时：Windows 上 AppContainer 真隔离；Linux / macOS 暂未实现沙箱（隔离报告标 `unsupported`，`Mode=require` 时拒绝启动）、清单签名校验、权限授予、调用配额、审计。
 - Web 搜索：`SafeUrlGuard` 拦 SSRF（含云元数据地址段）。
 - 便携 PostgreSQL：只监听回环、随机端口、`--stop-portable-postgres` 由安装器在卸载前调用。
 

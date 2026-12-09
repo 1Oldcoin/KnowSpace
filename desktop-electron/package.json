@@ -1,22 +1,25 @@
 {
   "name": "myfirstmafagent-desktop",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "private": true,
-  "description": "鐭ラ棿-鏈湴鐭ヨ瘑搴?妗岄潰澹筹細鍘熺敓 Electron 涓昏繘绋?+ .NET API sidecar",
-  "author": "鐭ラ棿",
+  "description": "知间-本地知识库 桌面壳：原生 Electron 主进程 + .NET API sidecar",
+  "author": "知间",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "predist": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/Clear-BundledRuntimeData.ps1",
     "dist": "electron-builder --win --x64",
+    "predist:publish": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/Clear-BundledRuntimeData.ps1",
     "dist:full": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/Build-ElectronInstaller.ps1",
     "dist:publish": "electron-builder --win --x64 --publish always",
-    "test:updater": "node test/updater.test.js"
+    "test:updater": "node test/updater.test.js",
+    "test:tasks": "node test/todoTasks.test.js"
   },
   "dependencies": {
-    "electron-updater": "^6.6.2"
+    "electron-updater": "^6.8.11"
   },
   "devDependencies": {
-    "electron": "^33.4.11",
-    "electron-builder": "^26.15.3"
+    "electron": "^45.3.1",
+    "electron-builder": "^26.18.0"
   }
 }

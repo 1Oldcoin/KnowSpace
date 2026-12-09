@@ -91,10 +91,12 @@ curl.exe -s http://127.0.0.1:5056/api/mcp/status
 | `avatar:read` | `avatar_get_persona`、`avatar_search_memories`、`avatar_list_fragments`、`avatar_ask_as_me` |
 | `avatar:write` | `avatar_feed`、`avatar_digest` |
 | `chat:read` | `list_chat_sessions`、`chat_search_history` |
+| `todo:read` | `todo_list` |
+| `todo:write` | `todo_create`、`todo_update`、`todo_snooze` |
 
 通配：`knowledge:*`（该作用域的读写全开）、`*`（全部）。
 
-**默认只给 `knowledge:read`**。给外部 Agent 开 `files:read` 等于让它读你授权目录里的任意文件，开 `avatar:*` 等于让它读写分身记忆，开 `chat:read` 等于让它读你和助手、伴侣的私人对话——按需再加。
+**默认只给 `knowledge:read`**。给外部 Agent 开 `files:read` 等于让它读你授权目录里的任意文件，开 `avatar:*` 等于让它读写分身记忆，开 `chat:read` 等于让它读你和助手、伴侣的私人对话，开 `todo:write` 等于让它能往你日程里塞事——按需再加。
 
 ### `chat:read` 为什么单独一项
 
@@ -115,6 +117,25 @@ curl.exe -s http://127.0.0.1:5056/api/mcp/status
 ```powershell
 curl.exe -s http://127.0.0.1:5056/api/agent-clients/catalog
 ```
+
+### `todo:*` 为什么单独一项
+
+待办不挂在任何知识库下（它是全局日程），能力上也与 `knowledge:*` 完全分开：一张日程表能拼出你在哪上班、什么时候看病、周末去哪，比资料更能画出一个人在干什么。
+
+| 工具 | 作用 | 常见问题 |
+| --- | --- | --- |
+| `todo_list` | 按下次提醒时刻升序列出待办 | 「我今天有什么事」 |
+| `todo_create` | 新建待办并自动算出下次提醒时间 | 「每周二四 8:40 提醒我上课」 |
+| `todo_update` | **部分更新**，只改传了值的字段 | 「把那条会挪到四点」 |
+| `todo_snooze` | 延后提醒若干分钟 | 「这条十分钟后再说」 |
+
+三条约定，都是为了不让外部 Agent 把用户的日程改坏：
+
+1. **`todo_create` / `todo_update` 建的待办 `source` 记为 `Ai`**，界面上会显示一个 AI 徽章，方便事后回溯「哪些是模型建的」。
+2. **`todo_update` 是部分更新**：没传的字段保持原值。要显式清空日期或备注，传 `"-"`。这样做是因为「把提前量改成 30 分钟」不该要求调用方把标题、星期、日期一并重发一遍——重发就意味着旧值可能盖掉用户刚改的东西。
+3. **报错一律回 `{"error":"…"}` 而不是抛异常**：外部 Agent 能直接把这句话转述给用户，抛出栈只会变成一句「工具调用失败」。
+
+`todo_snooze` 改的是**下次提醒时刻**，不改事项本身的开始时间——「延后十分钟」不该把「9 点上课」改成「9 点 10 分上课」。
 
 ---
 

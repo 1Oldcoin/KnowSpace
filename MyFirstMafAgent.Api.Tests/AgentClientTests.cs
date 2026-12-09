@@ -118,6 +118,24 @@ public sealed class AgentCapabilityTests
         foreach (var descriptor in McpToolCatalog.All.Where(tool => tool.IsWrite))
             Assert.EndsWith(":write", descriptor.Capability, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Todo_tools_use_the_dedicated_todo_capabilities()
+    {
+        // 待办刻意不复用 knowledge:*：日程能拼出一个人在干什么，不该随"读资料"权限一起发出去。
+        Assert.Equal(AgentClientCapabilities.TodoRead, McpToolCatalog.Find("todo_list")?.Capability);
+        Assert.False(McpToolCatalog.Find("todo_list")?.IsWrite);
+
+        foreach (var name in new[] { "todo_create", "todo_update", "todo_snooze" })
+        {
+            var descriptor = McpToolCatalog.Find(name);
+            Assert.NotNull(descriptor);
+            Assert.Equal(AgentClientCapabilities.TodoWrite, descriptor.Capability);
+
+            // 待办是全局日程，不属于任何知识库：标成 true 会让闸门去查知识库白名单。
+            Assert.False(descriptor.UsesKnowledgeBase);
+        }
+    }
 }
 
 /// <summary>MCP 工具准入矩阵。</summary>

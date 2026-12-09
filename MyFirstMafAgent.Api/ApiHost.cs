@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using MyFirstMafAgent.Api.Hosting;
 using MyFirstMafAgent.Api.Infrastructure;
+using MyFirstMafAgent.Api.Infrastructure.Backup;
 using MyFirstMafAgent.Api.Infrastructure.Persistence;
 using MyFirstMafAgent.Api.Infrastructure.PortablePostgres;
 using MyFirstMafAgent.Api.Options;
@@ -123,6 +124,11 @@ public static class ApiHost
             LogStartup($"外部数据库连接正常：{probe.Endpoint}");
         }
 
+        // 恢复包在建立连接池之前应用：pg_restore 会重建所有业务表，
+        // 必须发生在 SqlSugar 与后台 Worker 起来之前，否则会有人读到半恢复的数据。
+        await BackupRestoreBootstrapper.ApplyIfPendingAsync(
+            builder.Configuration, root, LogStartup, CancellationToken.None);
+
         builder.Services.AddSqlSugarPersistence(connectionString);
         builder.Services.AddKnowledgeModule();
         builder.Services.AddDocumentsChatsModule();
@@ -130,6 +136,7 @@ public static class ApiHost
         builder.Services.AddAgentModule();
         builder.Services.AddPluginModule();
         builder.Services.AddJobsModule();
+        builder.Services.AddBackupModule();
         var mcp = builder.Services.AddMcpModule(builder.Configuration, hostProfile);
         builder.Services.AddBackgroundWorkers();
 

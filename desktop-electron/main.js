@@ -12,14 +12,33 @@
  * 令牌处理原则：不写入命令行、不写入 URL、不写入日志、不写入 ready 文件、不下发给渲染进程。
  */
 
-const { app, BrowserWindow, Menu, dialog, shell, session, ipcMain } = require('electron');
-const { spawn } = require('node:child_process');
+const { app, BrowserWindow, Menu, Tray, Notification, nativeImage, dialog, shell, session, ipcMain } = require('electron');
+const { spawn, execFile } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { createUpdater } = require('./updater');
+/**
+ * 计划任务注册器（`todoTasks.js`）：只在 Windows 且已打包时使用，属于可选增强能力。
+ *
+ * 这里刻意用 try/catch 包住 require。它是主进程唯一的可选本地模块，而「关掉应用后能否
+ * 按时提醒」不该成为能否启动的前提。曾经的真实故障（2026-11-22）：打包配置的 `files`
+ * 列表漏了 `todoTasks.js`，顶层 require 抛错 → 主进程在创建任何窗口前就崩掉，用户看到的是
+ * 「A JavaScript error occurred in the main process / Cannot find module './todoTasks'」
+ * 并完全无法进入界面。降级成「未注册计划任务」才是正确的失败方式。
+ *
+ * 不在模块加载期打日志：`log()` 要读 `app.getPath('userData')`，留到
+ * `createTodoTaskRegistrarIfPossible()` 里报，那里的上下文也更清楚。
+ */
+let createTodoTaskRegistrar = null;
+let todoTasksModuleError = null;
+try {
+  ({ createTodoTaskRegistrar } = require('./todoTasks'));
+} catch (error) {
+  todoTasksModuleError = error;
+}
 
 const TOKEN_HEADER = 'X-Api-Token';
 /**
@@ -27,6 +46,20 @@ const TOKEN_HEADER = 'X-Api-Token';
  * 磁盘上的 exe 叫 Zhijian.exe（executableName），两者故意不同，见该文件的命名说明。
  */
 const APP_DISPLAY_NAME = '知间-本地知识库';
+/**
+ * 通知归属用的应用 ID，必须与 electron-builder.yml 的 appId 完全一致。
+ *
+ * Windows toast 靠 AUMID 找开始菜单快捷方式来显示图标与名称；
+ * 不设置时通知要么不显示，要么显示成 electron.app。
+ */
+const APP_USER_MODEL_ID = 'com.myfirstmafagent.desktop';
+/**
+ * Windows 计划任务的固定名。
+ *
+ * 不拼 guid：固定名意味着「发现即覆盖」，升级、重装、换数据目录都不会留下孤儿任务；
+ * 库里所有待办也只对应这一条（无待办时删掉）。
+ */
+const TODO_TASK_NAME = 'Zhijian-TodoNext';
 /** 后台 sidecar 的文件名（.csproj 里的 AssemblyName，不是项目目录名）。 */
 const API_EXE_NAME = 'Zhijian.Api.exe';
 const READY_TIMEOUT_MS = 180_000;
@@ -106,6 +139,30 @@ let intentionalStop = false;
 const startupBeganAt = Date.now();
 
 /**
+ * 托盘图标对象。常驻不销毁：Windows 上销毁再新建会在通知区留下残影。
+ */
+let tray = null;
+/**
+ * 全局静默截止时刻（毫秒）。0 表示未静默。
+ *
+ * 刻意只存在内存里：静默是「我现在在开会」这种临时状态，重启后还静默着会很危险
+ * ——用户会以为提醒坏了。单条静音才是持久化的（todos.muted）。
+ */
+let remindersMutedUntil = 0;
+/** 提醒流的 abort 句柄：退出、静默、后端换端口时用它断开旧连接。 */
+let reminderAbort = null;
+/** 重连定时器与退避次数。 */
+let reminderRetryTimer = null;
+let reminderRetryDelay = 2000;
+/** 是否已提示过「已最小化到托盘」：只提示一次，写进 prefs。 */
+let trayHintShownInSession = false;
+/** toast 支持探测结果：只探一次，避免每条提醒都写一行同样的日志。 */
+let toastSupportChecked = false;
+let toastSupported = false;
+/** 计划任务注册器；非 Windows / 未打包时为空（空时所有同步都是 no-op）。 */
+let todoTasks = null;
+
+/**
  * 运行时发现文件与共享令牌，路径与 API 侧 DesktopRuntimeFile 必须一致：
  * {数据根}/runtime/desktop.json + {数据根}/runtime/token。
  */
@@ -133,10 +190,20 @@ function prefsPath() {
   return path.join(app.getPath('userData'), 'desktop-prefs.json');
 }
 
-/** 界面里「关闭所有服务」对应 stopBackendOnExit；默认 false：关窗口不动后台。 */
+/**
+ * 桌面壳偏好。三项都有默认值，缺字段的旧文件也能正常读。
+ *
+ * - stopBackendOnExit：设置页「关闭所有服务」，默认 false（关窗口不动后台）。
+ * - closeToTray：点 × 是否隐藏到托盘，默认 **true**（否则关窗后到点提醒就没了）。
+ * - trayHintShown：是否已经提示过「已最小化到托盘」，只提示一次。
+ */
 function readPrefs() {
   const stored = readJsonFile(prefsPath()) ?? {};
-  return { stopBackendOnExit: stored.stopBackendOnExit === true };
+  return {
+    stopBackendOnExit: stored.stopBackendOnExit === true,
+    closeToTray: stored.closeToTray !== false,
+    trayHintShown: stored.trayHintShown === true
+  };
 }
 
 function writePrefs(patch) {
@@ -447,6 +514,32 @@ function installTokenHeader() {
   );
 }
 
+/**
+ * 应用图标在运行时的真实位置。
+ *
+ * 开发时 main.js 在 desktop-electron/，上一级就是仓库根的 assets/app.ico；
+ * 打包后 main.js 位于 resources/app.asar，__dirname 的上一级是 resources/，
+ * 图标由 electron-builder 的 extraResources 放到 resources/assets/app.ico。
+ * 两个位置都要认——只认前一个的话，安装版取不到图标，Tray 会是一块空白。
+ */
+function appIconPath() {
+  const candidates = [
+    path.join(__dirname, '..', 'assets', 'app.ico'),
+    path.join(process.resourcesPath || '', 'assets', 'app.ico')
+  ];
+  return candidates.find(candidate => fs.existsSync(candidate)) ?? candidates[0];
+}
+
+/**
+ * 命令行是否要求「只后台工作」。
+ *
+ * 计划任务到点拉起的就是这一种（--background），它只该弹右下角通知。
+ * 若按普通双击处理，主窗口会被顶到前台并抢焦点——那正是需求明确禁止的行为。
+ */
+function isBackgroundLaunch(argv) {
+  return Array.isArray(argv) && argv.includes('--background');
+}
+
 function createWindow(baseUrl) {
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -456,7 +549,7 @@ function createWindow(baseUrl) {
     show: false,
     backgroundColor: '#f5f7f4',
     title: APP_DISPLAY_NAME,
-    icon: path.join(__dirname, '..', 'assets', 'app.ico'),
+    icon: appIconPath(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -513,10 +606,476 @@ function createWindow(baseUrl) {
     closeSplash();
     log(`main window shown at ${Date.now() - startupBeganAt}ms`);
   });
+
+  // 点 × 不退出：隐藏到托盘，否则关窗后到点提醒就没人发了。
+  // 托盘「退出」/ 更新安装 / 系统关机都会先置 isQuitting，这时必须放行。
+  // tray 为空（创建失败）时也不拦：宁可关窗退出，也不要留下一个看不见的后台进程。
+  mainWindow.on('close', (event) => {
+    if (isQuitting || !tray || !readPrefs().closeToTray) return;
+    event.preventDefault();
+    mainWindow.hide();
+    showTrayHint();
+    log('main window hidden to tray');
+  });
+
   mainWindow.on('closed', () => { mainWindow = null; });
 
   mainWindow.loadURL(baseUrl);
   log(`window loaded ${baseUrl}`);
+}
+
+/**
+ * 建托盘图标。只在应用就绪后调用一次。
+ *
+ * 图标路径走 appIconPath()：开发期在仓库根 assets/，安装版在 resources/assets/
+ * （由 electron-builder 的 extraResources 放进去）。取不到时仍建一个空图标托盘，
+ * 至少菜单还能用，不会因为一张图把整个常驻能力搞没。
+ */
+function createTray() {
+  if (tray) return;
+
+  const iconPath = appIconPath();
+  let image = nativeImage.createFromPath(iconPath);
+  if (image.isEmpty()) {
+    log(`tray icon missing or unreadable at ${iconPath}`);
+    image = nativeImage.createEmpty();
+  }
+
+  tray = new Tray(image);
+  tray.setToolTip(APP_DISPLAY_NAME);
+  // 左键单击与双击都打开主界面：Windows 上两种习惯都有，重复调用是幂等的。
+  tray.on('click', () => showMainWindow());
+  tray.on('double-click', () => showMainWindow());
+  refreshTrayMenu();
+  log('tray created');
+}
+
+/** 重建托盘右键菜单（静默状态变化后要刷新，否则菜单文案会停在旧状态）。 */
+function refreshTrayMenu() {
+  if (!tray) return;
+
+  const muted = isRemindersMuted();
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '打开主界面', click: () => showMainWindow() },
+    { label: '待办清单', click: () => showMainWindow('todos') },
+    { type: 'separator' },
+    muted
+      ? { label: '取消静默提醒', click: () => setRemindersMuted(0) }
+      : { label: '静默 1 小时', click: () => setRemindersMuted(60) },
+    { type: 'separator' },
+    {
+      label: '退出',
+      // 只调 app.quit()：清理逻辑在 before-quit 里，提前置 isQuitting 会把它跳过。
+      click: () => app.quit()
+    }
+  ]));
+}
+
+/** 首次隐藏到托盘时提示一次，之后不再打扰。 */
+function showTrayHint() {
+  if (!tray) return;
+  if (trayHintShownInSession || readPrefs().trayHintShown) return;
+
+  trayHintShownInSession = true;
+  writePrefs({ trayHintShown: true });
+
+  try {
+    tray.displayBalloon({
+      title: APP_DISPLAY_NAME,
+      content: '已最小化到托盘，到点仍会弹出提醒。双击右下角图标可重新打开。',
+      iconType: 'info'
+    });
+  } catch (error) {
+    // displayBalloon 只有 Windows 支持，其它平台忽略即可。
+    log(`tray balloon unavailable: ${error.message}`);
+  }
+}
+
+/**
+ * 显示（或重建）主窗口。
+ *
+ * @param {string} [view] 需要切换到的视图名，例如 `todos`。
+ */
+function showMainWindow(view) {
+  if (isQuitting) return;
+
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (!apiBaseUrl) {
+      log('open request ignored: backend not ready yet');
+      return;
+    }
+    log('recreating main window on demand');
+    createWindow(apiBaseUrl);
+  }
+
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  if (view) navigateRenderer(view);
+}
+
+/** 让渲染进程切换到指定视图。页面还没加载完就等加载完再发，否则消息会丢。 */
+function navigateRenderer(view) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+
+  const send = () => {
+    try {
+      mainWindow.webContents.send('desktop:navigate', view);
+    } catch (error) {
+      log(`navigate renderer failed: ${error.message}`);
+    }
+  };
+
+  if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send);
+  else send();
+}
+
+/** 当前是否处于全局静默。 */
+function isRemindersMuted() {
+  return remindersMutedUntil > Date.now();
+}
+
+/**
+ * 设置全局静默。
+ *
+ * @param {number} minutes 静默分钟数；0 表示立即取消。
+ */
+function setRemindersMuted(minutes) {
+  const value = Number.isFinite(minutes) ? Math.max(0, Math.trunc(minutes)) : 0;
+  remindersMutedUntil = value === 0 ? 0 : Date.now() + value * 60_000;
+
+  if (value > 0) {
+    const until = new Date(remindersMutedUntil);
+    log(`reminders muted until ${until.toISOString()}`);
+  } else {
+    log('reminders unmuted');
+  }
+
+  refreshTrayMenu();
+  return { muted: isRemindersMuted(), mutedUntil: value === 0 ? null : new Date(remindersMutedUntil).toISOString() };
+}
+
+/**
+ * 弹一条右下角通知。
+ *
+ * <p>
+ * 刻意不复用窗口内的提示：用户可能已经把窗口关到托盘，此时渲染进程不存在，
+ * 只有主进程的 Notification 还能弹出来。
+ * </p>
+ *
+ * <p>
+ * toast 不可用（`Notification.isSupported()` 为 false，常见于受限会话 / 精简系统）时
+ * 退回托盘气泡。两者都不可用才丢弃——丢弃必须留下日志，否则用户只会觉得"提醒坏了"。
+ * </p>
+ *
+ * @param {{ title?: string, notes?: string|null, eventTime?: string, endTime?: string|null, occurrence?: string }} notice
+ */
+function showTodoNotification(notice) {
+  if (!notice || typeof notice.title !== 'string' || notice.title.length === 0) return;
+
+  if (isRemindersMuted()) {
+    log(`reminder suppressed (muted): ${notice.title}`);
+    return;
+  }
+
+  const time = notice.endTime ? `${notice.eventTime}–${notice.endTime}` : notice.eventTime;
+  const body = notice.notes ? `${time} · ${notice.notes}` : String(time ?? '');
+
+  if (canShowToast()) {
+    try {
+      const iconPath = appIconPath();
+      const notification = new Notification({
+        title: notice.title,
+        body,
+        ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
+        // 到点提醒需要声音：静音走单条 muted 或托盘「静默 1 小时」。
+        silent: false
+      });
+
+      notification.on('click', () => showMainWindow('todos'));
+      notification.on('failed', (_event, error) => log(`notification failed: ${error}`));
+      notification.show();
+      log(`reminder shown: ${notice.title} @ ${notice.occurrence ?? 'now'}`);
+      // 响完一条，堆顶已经变了：把计划任务重新武装到下一条。
+      void syncTodoTask();
+      return;
+    } catch (error) {
+      log(`notification threw: ${error.message}`);
+    }
+  }
+
+  // 兜底：托盘气泡是老 API，在 toast 不可用的会话里往往还能用。
+  try {
+    if (tray) {
+      tray.displayBalloon({
+        title: notice.title,
+        content: body || APP_DISPLAY_NAME,
+        iconType: 'info'
+      });
+      log(`reminder shown via tray balloon: ${notice.title}`);
+      void syncTodoTask();
+      return;
+    }
+  } catch (error) {
+    log(`tray balloon threw: ${error.message}`);
+  }
+
+  log(`reminder dropped (no notification channel): ${notice.title}`);
+}
+
+/**
+ * toast 是否可用。只探一次：`Notification.isSupported()` 在同一进程内不会变，
+ * 每次提醒都探会让日志里全是同一句话。
+ */
+function canShowToast() {
+  if (toastSupportChecked) return toastSupported;
+
+  toastSupportChecked = true;
+  try {
+    toastSupported = Notification.isSupported();
+  } catch {
+    toastSupported = false;
+  }
+
+  if (!toastSupported) log('toast notifications unavailable; falling back to tray balloon');
+  return toastSupported;
+}
+
+/**
+ * 冷启动补发：把已经到点但没人弹过的提醒取回来立刻弹掉。
+ *
+ * 场景是笔记本合盖两天再打开、或计划任务刚把应用拉起来——那段时间调度器没在跑，
+ * 数据库里攒着过期的 next_remind_at。
+ */
+async function runReminderCatchUp() {
+  if (!apiBaseUrl || isQuitting) return;
+
+  try {
+    const response = await fetch(`${apiBaseUrl}/api/todos/due`, {
+      headers: apiToken ? { [TOKEN_HEADER]: apiToken } : {}
+    });
+    if (!response.ok) {
+      log(`reminder catch-up skipped: HTTP ${response.status}`);
+      return;
+    }
+
+    const notices = await response.json();
+    if (!Array.isArray(notices) || notices.length === 0) return;
+
+    log(`reminder catch-up delivered ${notices.length} item(s)`);
+    notices.forEach(showTodoNotification);
+  } catch (error) {
+    log(`reminder catch-up failed: ${error.message}`);
+  }
+}
+
+/** 启动提醒订阅（先补发，再挂长连接）。重复调用是安全的。 */
+function startReminderWatcher() {
+  stopReminderWatcher();
+
+  runReminderCatchUp()
+    .catch((error) => log(`reminder catch-up error: ${error.message}`))
+    // 补发会推进 next_remind_at，因此计划任务必须在这之后再对一次。
+    .then(() => { void syncTodoTask(); })
+    .finally(() => {
+      connectReminderStream().catch((error) => log(`reminder stream start failed: ${error.message}`));
+    });
+}
+
+/** 断开提醒订阅与重连定时器。 */
+function stopReminderWatcher() {
+  if (reminderRetryTimer) {
+    clearTimeout(reminderRetryTimer);
+    reminderRetryTimer = null;
+  }
+  if (reminderAbort) {
+    reminderAbort.abort();
+    reminderAbort = null;
+  }
+}
+
+/**
+ * 挂上 `/api/todos/events` 的 SSE 长连接，按帧解析 `data: {...}`。
+ *
+ * 用 fetch 而不是 EventSource：EventSource 在渲染进程里没有令牌头，
+ * 而令牌绝不能下发给渲染进程（见文件顶部原则）。
+ */
+async function connectReminderStream() {
+  if (isQuitting || !apiBaseUrl) return;
+
+  const controller = new AbortController();
+  reminderAbort = controller;
+
+  try {
+    const response = await fetch(`${apiBaseUrl}/api/todos/events`, {
+      headers: apiToken ? { [TOKEN_HEADER]: apiToken } : {},
+      signal: controller.signal
+    });
+
+    if (!response.ok || !response.body) throw new Error(`stream responded ${response.status}`);
+
+    reminderRetryDelay = 2000;
+    log('reminder stream connected');
+
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    for await (const chunk of response.body) {
+      buffer += decoder.decode(chunk, { stream: true });
+
+      let boundary = buffer.indexOf('\n\n');
+      while (boundary >= 0) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+
+        const payload = frame
+          .split('\n')
+          .filter((line) => line.startsWith('data:'))
+          .map((line) => line.slice(5).trim())
+          .join('\n');
+
+        if (payload) {
+          try {
+            showTodoNotification(JSON.parse(payload));
+          } catch (error) {
+            log(`bad reminder frame: ${error.message}`);
+          }
+        }
+
+        boundary = buffer.indexOf('\n\n');
+      }
+    }
+  } catch (error) {
+    if (controller.signal.aborted || isQuitting) return;
+    log(`reminder stream interrupted: ${error.message}`);
+  } finally {
+    if (reminderAbort === controller) reminderAbort = null;
+  }
+
+  scheduleReminderReconnect();
+}
+
+/**
+ * 断线重连（指数退避，封顶 30 秒）。
+ *
+ * 后端自动恢复会换端口，而重连时读的是最新的 apiBaseUrl，所以这里不需要额外刷新地址。
+ */
+function scheduleReminderReconnect() {
+  if (isQuitting || reminderRetryTimer) return;
+
+  const delay = reminderRetryDelay;
+  reminderRetryDelay = Math.min(reminderRetryDelay * 2, 30_000);
+
+  log(`reminder stream reconnecting in ${delay}ms`);
+  reminderRetryTimer = setTimeout(() => {
+    reminderRetryTimer = null;
+    // 重连前先补一次：断线期间的提醒由路径 /due 找回，不指望服务端重放。
+    runReminderCatchUp()
+      .catch((error) => log(`reminder catch-up error: ${error.message}`))
+      .then(() => { void syncTodoTask(); })
+      .finally(() => {
+        connectReminderStream().catch((error) => log(`reminder stream restart failed: ${error.message}`));
+      });
+  }, delay);
+
+  reminderRetryTimer.unref?.();
+}
+
+/**
+ * 执行外部命令并收拢成 `{ code, stdout, stderr }`。
+ *
+ * 只为了让 `todoTasks.js` 的调用方不必关心 Node 回调风格，也便于测试注入。
+ *
+ * @param {string} file 可执行文件
+ * @param {string[]} args 参数
+ * @param {number} [timeoutMs] 超时；`schtasks` 正常在 100ms 内返回
+ * @returns {Promise<{ code: number, stdout: string, stderr: string }>}
+ */
+function execFileAsync(file, args, timeoutMs = 15_000) {
+  return new Promise((resolve) => {
+    execFile(file, args, { windowsHide: true, timeout: timeoutMs }, (error, stdout, stderr) => {
+      const code = error ? (typeof error.code === 'number' ? error.code : -1) : 0;
+      resolve({ code, stdout: stdout ?? '', stderr: stderr ?? '' });
+    });
+  });
+}
+
+/**
+ * 建计划任务注册器。
+ *
+ * 只在 Windows 且已打包时启用：开发态 `process.execPath` 是 electron.exe，
+ * 注册出去的任务会以「electron 打开一个空目录」的形式运行，毫无意义还会污染任务库。
+ * 需要手工验证时设 `MAF_FORCE_TODO_TASK=1` 强制打开。
+ */
+function createTodoTaskRegistrarIfPossible() {
+  if (process.platform !== 'win32') {
+    log('todo task registrar disabled: not Windows');
+    return null;
+  }
+
+  if (typeof createTodoTaskRegistrar !== 'function') {
+    // 打包漏文件时走到这里（见文件头 require 处的说明），只降级不崩。
+    log(`todo task registrar unavailable: ${todoTasksModuleError ? todoTasksModuleError.message : 'module not loaded'}`);
+    return null;
+  }
+
+  if (!app.isPackaged && process.env.MAF_FORCE_TODO_TASK !== '1') {
+    log('todo task registrar disabled: not packaged (set MAF_FORCE_TODO_TASK=1 to force)');
+    return null;
+  }
+
+  try {
+    return createTodoTaskRegistrar({
+      log,
+      taskName: TODO_TASK_NAME,
+      // 打包后 process.execPath 就是安装目录里的 Zhijian.exe。
+      command: process.execPath,
+      arguments: '--background',
+      workingDirectory: runtimeDirectory(),
+      execFile: execFileAsync,
+      writeFile: (file, data, encoding) => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, data, encoding);
+      }
+    });
+  } catch (error) {
+    log(`todo task registrar unavailable: ${error.message}`);
+    return null;
+  }
+}
+
+/**
+ * 让计划任务与「下一条提醒」保持一致（四处调用：启动、每条提醒处理完、重连、后台被拉起）。
+ *
+ * 任何失败都只记日志：企业策略禁建任务时必须降级为「仅在应用运行时提醒」，不能整体失效。
+ */
+async function syncTodoTask(options = {}) {
+  if (!todoTasks || !apiBaseUrl) return;
+  // 退出流程里也要允许最后一次同步（force）：那时 isQuitting 已置真，
+  // 而这次同步决定的是「应用关掉后系统还会不会在正确时刻拉起它」。
+  if (isQuitting && !options.force) return;
+
+  // 必须带超时：退出流程会 await 它，后端若已半死，没有超时就会拖到硬退出兜底。
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5_000);
+
+  try {
+    const response = await fetch(`${apiBaseUrl}/api/todos/next-wake`, {
+      headers: apiToken ? { [TOKEN_HEADER]: apiToken } : {},
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      log(`todo task sync skipped: HTTP ${response.status}`);
+      return;
+    }
+
+    await todoTasks.sync(await response.json());
+  } catch (error) {
+    log(`todo task sync failed: ${error.message}`);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function openExternal(url) {
@@ -1090,12 +1649,35 @@ function stopWatchdog() {
 }
 
 async function bootstrap() {
+  // AUMID 必须在建窗口之前设置：Windows toast 靠它找开始菜单快捷方式来确定归属，
+  // 不设置会出现「通知不显示」或显示成 electron.app。值必须与 electron-builder.yml 的 appId 一致。
+  app.setAppUserModelId(APP_USER_MODEL_ID);
+
+  // --background 是计划任务拉起时的参数：只进托盘、只弹通知，不建主窗口。
+  const backgroundLaunch = isBackgroundLaunch(process.argv);
+
   if (!app.requestSingleInstanceLock()) {
     app.quit();
     return;
   }
 
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
+    // 计划任务到点拉起的是 --background：它只能弹右下角通知，
+    // 绝不能把主界面顶出来（用户可能正关着窗口、只用后台提醒）。
+    // 已经有实例在跑时，这个事件是新进程让位前的最后信号，顺手补发一次：
+    // 计划任务的触发时刻可能比本进程的定时器更准（例如刚从睡眠唤醒）。
+    if (isBackgroundLaunch(argv)) {
+      log('second instance requested in background mode; keeping the main window hidden');
+      if (apiBaseUrl) {
+        // 计划任务的触发时刻可能比本进程的定时器更准（例如刚从睡眠唤醒）：
+        // 先补发错过的，再把任务重新武装到新的堆顶。
+        runReminderCatchUp()
+          .catch((error) => log(`background catch-up failed: ${error.message}`))
+          .finally(() => { void syncTodoTask(); });
+      }
+      return;
+    }
+
     // 窗口已经不在、但进程还活着（例如上一次退出被中断，只剩一个壳）：
     // 把主窗口重新建出来。否则用户再点一次图标，只会在 requestSingleInstanceLock
     // 那里拿到「已有一个实例」，而这个实例什么都不画——表现就是「启动不了」。
@@ -1139,6 +1721,19 @@ async function bootstrap() {
   ipcMain.handle('desktop:prefs-get', () => readPrefs());
   ipcMain.handle('desktop:prefs-set', (_event, patch) => writePrefs(patch));
 
+  // 窗口与提醒（设置页 / 页面内「打开待办」入口用）。
+  ipcMain.handle('desktop:window-show', (_event, view) => {
+    showMainWindow(typeof view === 'string' && view ? view : undefined);
+  });
+  ipcMain.handle('desktop:reminders-state', () => ({
+    muted: isRemindersMuted(),
+    mutedUntil: isRemindersMuted() ? new Date(remindersMutedUntil).toISOString() : null
+  }));
+  ipcMain.handle('desktop:reminders-mute', (_event, minutes) => setRemindersMuted(minutes));
+
+  // 页面改完待办就通知一次：计划任务的武装时刻要跟着新堆顶走。
+  ipcMain.handle('desktop:todos-changed', () => { void syncTodoTask(); });
+
   // 安装前会把 API / 便携数据库停掉再退出，这里只负责把结果回传给界面。
   ipcMain.handle('desktop:update-install', async () => {
     if (!updater) return { ok: false, error: '更新组件未加载。' };
@@ -1151,8 +1746,11 @@ async function bootstrap() {
   try {
     // 启动画面先建：它是文件页，不依赖后端，~100ms 就能画出来。
     // 顺序很重要——先给用户反馈，再去等后端，而不是反过来。
-    createSplash();
-    setSplashPhase('正在准备运行环境…');
+    // --background 启动不建画面：那是计划任务在后台拉起，弹一个窗口就是在打扰用户。
+    if (!backgroundLaunch) {
+      createSplash();
+      setSplashPhase('正在准备运行环境…');
+    }
 
     // 先看有没有已经在跑的后台服务；有就接管，没有才自己拉起。
     // 逻辑收在 ensureBackend 里，自动恢复时复用同一份，避免两处行为分叉。
@@ -1168,22 +1766,45 @@ async function bootstrap() {
     setSplashPhase('正在载入界面…');
     // 令牌头只注册一次，之后按当前 apiBaseUrl 动态匹配（见 installTokenHeader）。
     installTokenHeader();
-    createWindow(apiBaseUrl);
+
+    // 托盘与提醒是常驻能力，跟「有没有主窗口」无关：
+    // 后台启动只用它们，正常启动则多一个窗口。
+    // 托盘建不起来只降级（关窗即退出），不能让整个启动失败。
+    try {
+      createTray();
+    } catch (error) {
+      log(`tray unavailable: ${error.message}`);
+    }
+    todoTasks = createTodoTaskRegistrarIfPossible();
+    startReminderWatcher();
+
+    if (!backgroundLaunch) {
+      createWindow(apiBaseUrl);
+    } else {
+      log('background launch: tray only, no main window');
+    }
+
     startWatchdog();
     log(`API ready at ${apiBaseUrl} (${apiOwned ? 'spawned' : 'attached'}) after ${Date.now() - startupBeganAt}ms`);
 
     // 自动更新：窗口就绪后再启用，避免和首屏抢资源。
-    updater = createUpdater({
-      log,
-      getWindow: () => mainWindow,
-      beforeInstall: stopApi,
-      markQuitting: () => { isQuitting = true; }
-    });
-    updater.startPeriodicChecks();
+    // --background 启动不启用：那是计划任务拉起来只弹通知的实例，
+    // 既没有界面展示更新状态，也不该在用户不知情时替他去连更新源。
+    if (!backgroundLaunch) {
+      updater = createUpdater({
+        log,
+        getWindow: () => mainWindow,
+        beforeInstall: stopApi,
+        markQuitting: () => { isQuitting = true; }
+      });
+      updater.startPeriodicChecks();
+    }
   } catch (error) {
     log(`startup failed: ${error.message}`);
     closeSplash();
-    dialog.showErrorBox('启动失败', error.message);
+    // --background 启动只写日志：它由计划任务在后台拉起，弹一个错误框
+    // 就是在用户面前凭空出现一个窗口，正是需求禁止的行为。
+    if (!backgroundLaunch) dialog.showErrorBox('启动失败', error.message);
     isQuitting = true;
     if (apiOwned) await stopApi();
     app.exit(1);
@@ -1210,6 +1831,9 @@ async function bootstrap() {
 
     try {
       stopWatchdog();
+      stopReminderWatcher();
+      // 退出前最后对一次计划任务：此后内存调度器不再工作，系统那一路就是唯一保险。
+      await syncTodoTask({ force: true });
       updater?.dispose();
 
       // 默认关窗口不关后台：用户可能把它当常驻服务用。
@@ -1222,18 +1846,30 @@ async function bootstrap() {
     } catch (error) {
       log(`quit cleanup failed: ${error.stack || error.message}`);
     } finally {
+      if (tray) {
+        tray.destroy();
+        tray = null;
+      }
       clearTimeout(hardExit);
       app.exit(0);
     }
   });
 
   app.on('window-all-closed', () => {
-    app.quit();
+    // 关窗不退出：托盘还要常驻发提醒。
+    // 托盘没建起来或用户显式关掉「最小化到托盘」时回退到默认语义（关窗即退出），
+    // 否则会留下一个用户既看不见、也没法关掉的进程。
+    if (!tray || !readPrefs().closeToTray) {
+      app.quit();
+      return;
+    }
+    log('all windows closed; staying resident in the tray');
   });
 }
 
 bootstrap().catch((error) => {
   log(`fatal: ${error.stack || error.message}`);
-  dialog.showErrorBox('启动失败', error.message);
+  // 后台启动不弹框（同上面的理由）：计划任务拉起时用户可能正在做别的事。
+  if (!isBackgroundLaunch(process.argv)) dialog.showErrorBox('启动失败', error.message);
   app.exit(1);
 });

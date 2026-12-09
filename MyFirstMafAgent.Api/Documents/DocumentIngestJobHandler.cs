@@ -10,7 +10,7 @@ namespace MyFirstMafAgent.Api.Documents;
 /// 资料解析任务：把 <c>document.ingest</c> 任务接到既有的摄取用例上。
 ///
 /// <para>
-/// 三条不变量：
+/// 四条不变量：
 /// </para>
 /// <list type="bullet">
 ///   <item><description>
@@ -18,12 +18,17 @@ namespace MyFirstMafAgent.Api.Documents;
 ///     抢不到说明别人已经在做（或已完成），本次直接结束——重复投递是安全的。
 ///   </description></item>
 ///   <item><description>
-///     <b>进度跟着资料走</b>：解析过程中轮询资料的 <c>Progress</c> 并回写任务，
-///     这样任务中心与前端进度条看到的是同一份真实进度，而不是估出来的。
+///     <b>进度由解析方回调</b>：解析过程自己上报进度，处理器<b>不</b>在解析期间查库。
+///     两者跑在同一个执行上下文里，会共用同一条 SqlSugar 连接，正好撞上
+///     <c>PublishChunksAsync</c> 的发布事务（见 <see cref="DocumentProgressReporter"/>）。
 ///   </description></item>
 ///   <item><description>
 ///     <b>失败要可重试</b>：解析失败时把资料放回 <c>Queued</c> 再抛
 ///     <see cref="JobExecutionException"/>，重试才有东西可抢；否则第二次一定"状态不对"而立即失败。
+///   </description></item>
+///   <item><description>
+///     <b>异常退出也不能把资料留在 <c>Processing</c></b>：一旦留在处理中，后续每次重试都只会读到
+///     “处理中，无需重复解析”并当成功结束，任务显示失败而资料永远卡住。
 ///   </description></item>
 /// </list>
 /// </summary>
@@ -32,10 +37,9 @@ public sealed class DocumentIngestJobHandler(
     KnowledgeIngestionService ingestion,
     ILogger<DocumentIngestJobHandler> logger) : IJobHandler
 {
-    /// <summary>解析进度轮询间隔：够快能看到进度，又不至于把数据库打满。</summary>
-    private static readonly TimeSpan ProgressPollInterval = TimeSpan.FromMilliseconds(1200);
-
     private const string FailedStatus = "Failed";
+
+    private const string ReadyStatus = "Ready";
 
     public string Type => JobTypes.DocumentIngest;
 
@@ -71,30 +75,38 @@ public sealed class DocumentIngestJobHandler(
             }
         }
 
-        await context.ReportProgressAsync(1, "开始解析", cancellationToken);
-
-        var processing = ingestion.ProcessAsync(queued, cancellationToken);
-        while (!processing.IsCompleted)
-        {
-            var tick = Task.Delay(ProgressPollInterval, cancellationToken);
-            if (await Task.WhenAny(processing, tick) == processing) break;
-
-            var snapshot = await store.GetDocumentAsync(documentId, cancellationToken);
-            if (snapshot is null) continue;
-
-            // 上报进度同时也会续租，因此长文档解析不会因为"太久没动静"被回收重跑。
-            await context.ReportProgressAsync(
-                snapshot.Progress,
-                string.IsNullOrWhiteSpace(snapshot.ProcessingStage) ? null : snapshot.ProcessingStage,
-                cancellationToken);
-        }
-
         try
         {
-            await processing;
+            await context.ReportProgressAsync(1, "开始解析", cancellationToken);
+
+            // 进度由解析方回调上报。
+            // 不要在这里轮询资料表：轮询与解析跑在同一个 SqlSugar 执行上下文里，会用同一条
+            // Npgsql 连接，正好和 PublishChunksAsync 的写入事务撞在一起。
+            await ingestion.ProcessAsync(
+                queued,
+                cancellationToken,
+                (progress, stage, token) => context.ReportProgressAsync(progress, stage, token));
+
+            var after = await store.GetDocumentAsync(documentId, cancellationToken);
+            if (after is null)
+                return "资料在解析过程中被删除。";
+
+            // 解析没有推进到 Ready（既可能是解析失败，也可能是连失败状态都没能写回），
+            // 一律按失败上报；否则任务会“成功”，而资料永远停在 Processing。
+            if (!string.Equals(after.Status, ReadyStatus, StringComparison.Ordinal))
+                throw new JobExecutionException(after.Error ?? $"资料解析未完成（当前状态：{after.Status}）。");
+
+            return JsonSerializer.Serialize(new
+            {
+                documentId,
+                status = after.Status,
+                chunkCount = after.ChunkCount
+            });
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
+            // 不是用户取消（典型是下游超时）：当作可重试失败，但资料同样不能停在 Processing。
+            await ReleaseAsync(documentId, ShouldRequeue(context.Job, exception), "解析被中断（超时或下游取消）。");
             throw;   // 内部超时之类，照常交给调度器判定
         }
         catch (OperationCanceledException)
@@ -102,47 +114,61 @@ public sealed class DocumentIngestJobHandler(
             // 被取消：解析已经不做了，资料不能永远停在"处理中"。
             // 标成 Failed 而不是 Queued，是因为补投器看到 Queued 会自动重新排任务，
             // 那等于把用户的取消当没发生。
-            await BestEffortFailAsync(documentId);
+            await ReleaseAsync(documentId, requeue: false, "任务已被取消。");
             throw;
-        }
-
-        var after = await store.GetDocumentAsync(documentId, cancellationToken);
-        if (after is null)
-            return "资料在解析过程中被删除。";
-
-        if (string.Equals(after.Status, "Failed", StringComparison.Ordinal))
-        {
-            // 还有重试机会：把资料放回队列，下一次尝试才有东西可抢；
-            // 否则重试会读到 Failed 并立刻放弃。
-            //
-            // 已经用尽次数：资料就留在 Failed（这才是用户该看到的状态），
-            // 否则它会永远停在“排队中”而永远没人处理。
-            if (context.Job.Attempts < context.Job.MaxAttempts)
-                await store.ResetDocumentToQueuedAsync(documentId, cancellationToken);
-
-            throw new JobExecutionException(after.Error ?? "资料解析失败（未提供原因）。");
-        }
-
-        return JsonSerializer.Serialize(new
-        {
-            documentId,
-            status = after.Status,
-            chunkCount = after.ChunkCount
-        });
-    }
-
-    /// <summary>取消时把资料标成失败；这里失败也不能掩盖原始的取消异常。</summary>
-    private async Task BestEffortFailAsync(Guid documentId)
-    {
-        try
-        {
-            await store.SetDocumentStatusAsync(documentId, "Failed", "任务已被取消。", CancellationToken.None);
         }
         catch (Exception exception)
         {
-            logger.LogWarning(exception, "Failed to mark document {DocumentId} as failed after cancellation", documentId);
+            // 进度上报、数据库故障、解析链路里的未预期异常都会走到这里。
+            // 必须先把资料从 Processing 里放出来，否则后续重试只会读到
+            // “资料状态为 Processing，无需重复解析”，任务失败而资料永远卡住。
+            await ReleaseAsync(documentId, ShouldRequeue(context.Job, exception), DescribeFailure(exception));
+            throw;
         }
     }
+
+    /// <summary>
+    /// 这次失败后调度器是否还会再跑一次；决定资料是退回队列还是落 <c>Failed</c>。
+    ///
+    /// <para>
+    /// 必须与调度器的判定一致（同一套 <see cref="JobRetryPolicy"/>）：如果任务已经不会重试，
+    /// 还把资料退回 <c>Queued</c>，补投器会立刻重新武装这个已结束的任务，变成无限重试。
+    /// </para>
+    /// </summary>
+    /// <param name="job">当前任务快照（<c>Attempts</c> 已包含本次尝试）。</param>
+    /// <param name="exception">逃出处理器的异常。</param>
+    internal static bool ShouldRequeue(JobRecord job, Exception exception) =>
+        JobRetryPolicy.ShouldRetry(
+            job.Attempts,
+            job.MaxAttempts,
+            exception is JobExecutionException { Fatal: true });
+
+    /// <summary>
+    /// 任务异常退出时释放资料：还能重试就放回 <c>Queued</c>，次数用尽/不可重试就落 <c>Failed</c>。
+    ///
+    /// <para>
+    /// 只在资料仍是 <c>Processing</c>/<c>Failed</c> 时生效。解析可能已经成功（异常发生在成功后的读取），
+    /// 此时把它退回队列会让补投器再解析一遍同一篇资料。释放本身失败也不能掩盖原始异常。
+    /// </para>
+    /// </summary>
+    private async Task ReleaseAsync(Guid documentId, bool requeue, string reason)
+    {
+        try
+        {
+            await store.ReleaseDocumentAfterJobFailureAsync(documentId, requeue, reason, CancellationToken.None);
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(exception,
+                "Failed to release document {DocumentId} after an ingestion job error", documentId);
+        }
+    }
+
+    /// <summary>失败原因：可读的业务失败直接用消息，未预期异常附上类型名，方便定位是哪一层出的问题。</summary>
+    private static string DescribeFailure(Exception exception) =>
+        exception is JobExecutionException jobException
+            ? jobException.Message
+            : $"{exception.GetType().Name}: {exception.Message}";
 
     private static bool TryReadDocumentId(string? payload, out Guid documentId)
     {

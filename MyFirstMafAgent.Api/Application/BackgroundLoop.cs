@@ -31,4 +31,23 @@ public static class BackgroundLoop
         using (ExecutionContext.SuppressFlow())
             return Task.Run(() => loop(stoppingToken), CancellationToken.None);
     }
+
+    /// <summary>
+    /// 在独立 ExecutionContext 中跑一次有返回值的异步工作（例如单个任务的执行）。
+    ///
+    /// <para>
+    /// SqlSugar 的连接挂在执行上下文上，所以“同一个任务执行器里的两条并发路径”
+    /// （例如槽位心跳与处理器本身）会落在同一条物理连接上；把处理器放进独立上下文执行，
+    /// 才能让它与领取/心跳各用一条连接。
+    /// </para>
+    /// </summary>
+    /// <typeparam name="T">工作结果类型。</typeparam>
+    /// <param name="work">要执行的工作。</param>
+    /// <param name="cancellationToken">传给工作的令牌（任务执行时是任务自己的链接令牌）。</param>
+    /// <returns>工作结果的任务。</returns>
+    public static Task<T> RunIsolatedAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+    {
+        using (ExecutionContext.SuppressFlow())
+            return Task.Run(() => work(cancellationToken), CancellationToken.None);
+    }
 }

@@ -51,6 +51,13 @@ public static class HostOptionsModule
                 && options.QualityProbeCount >= 0,
                 "Indexing windows, retention, poll interval, and quality probe count must be positive.")
             .ValidateOnStart();
+        // 慢查询诊断：阈值为 0（或负数）表示关闭，这里只拦住明显不合理的值。
+        services.AddOptions<DatabaseDiagnosticsOptions>()
+            .BindConfiguration(DatabaseDiagnosticsOptions.SectionName)
+            .Validate(options => options.SlowQueryThresholdMs >= 0
+                && options.SlowQueryMaxSqlChars >= 80,
+                "Database:SlowQueryThresholdMs must be >= 0 (0 disables) and SlowQueryMaxSqlChars must be >= 80.")
+            .ValidateOnStart();
         services.AddOptions<RetrievalOptions>()
             .BindConfiguration(RetrievalOptions.SectionName)
             .Validate(options => options.RrfK >= 1

@@ -124,6 +124,28 @@ h1 { margin: 0; color: #26342e; font-size: clamp(25px, 2.7vw, 32px); line-height
 .note-teaser { background: linear-gradient(135deg, #fff, #fbfafc); }.note-teaser-body { position: relative; min-height: 80px; padding: 16px 4px 8px 26px; }.note-quote-mark { position: absolute; top: 5px; left: 0; color: #c9bce2; font-family: Georgia, serif; font-size: 38px; line-height: 1; }.note-teaser-body p { display: -webkit-box; margin: 0; overflow: hidden; color: #69766f; font-size: 10px; line-height: 1.85; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }.note-teaser-foot { display: flex; justify-content: space-between; padding-top: 9px; border-top: 1px solid #f0f1ef; color: #a3aaa4; font-size: 8px; }.note-teaser-foot > span:first-child { display: inline-flex; align-items: center; gap: 5px; }.note-color-dot { width: 6px; height: 6px; border-radius: 2px; background: #a895d8; }
 .api-footnote { display: flex; align-items: center; gap: 7px; margin-top: 19px; color: #a8b0aa; font-size: 8px; }.connection-dot { width: 6px; height: 6px; border-radius: 50%; background: #d7a177; }.connection-dot.online { background: #70ad81; box-shadow: 0 0 0 3px #70ad811b; }.footnote-separator { color: #d1d6d2; }
 
+/* 近 30 天在学什么（活跃度）。纯统计，注意保留「口径」的可见性：得分公式与未归类都在界面上。 */
+.activity-empty { display: flex; align-items: center; gap: 6px; margin: 13px 0 0; padding: 15px 16px; border: 1px dashed #e4eae4; border-radius: 10px; color: #a2aca5; background: #fcfdfc; font-size: 9px; }
+.activity-error { border-style: solid; border-color: #f0dcd8; color: #b0766d; background: #fdf8f7; }
+.activity-spin { animation: rotate 1.4s linear infinite; }
+.activity-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 22px; margin-top: 13px; padding: 13px 16px; border: 1px solid #e9ede8; border-radius: 11px; background: #fff; }
+.activity-summary > div { display: flex; align-items: baseline; gap: 5px; }
+.activity-summary strong { color: #34413a; font-size: 17px; font-weight: 600; letter-spacing: -.4px; }
+.activity-summary span { color: #98a29b; font-size: 8px; }
+.activity-formula { margin-left: auto; color: #adb5af; font-size: 8px; }
+.activity-topic-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
+.activity-topic-list li { display: grid; grid-template-columns: 104px minmax(0, 1fr) 32px auto 62px; align-items: center; gap: 10px; padding: 8px 13px; border: 1px solid #eef1ee; border-radius: 9px; background: #fff; }
+.activity-topic-name { overflow: hidden; color: #4c594f; font-size: 10px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.activity-topic-bar { height: 5px; overflow: hidden; border-radius: 6px; background: #f1f4f0; }
+.activity-topic-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #8cc09b, #6aa87f); }
+.activity-topic-share { color: #6f8a78; font-size: 9px; font-weight: 600; text-align: right; }
+.activity-topic-counts { color: #a5aea7; font-size: 8px; white-space: nowrap; }
+.activity-trend { color: #a5aea7; font-size: 8px; text-align: right; white-space: nowrap; }
+.activity-trend.trend-up { color: #5d9a71; }.activity-trend.trend-down { color: #b98a6a; }.activity-trend.trend-new { color: #8f7cb8; }
+.activity-untopiced { display: flex; align-items: center; gap: 6px; margin: 9px 0 0; color: #a8b0a9; font-size: 8px; }
+.activity-untopiced-dot { width: 5px; height: 5px; border-radius: 50%; background: #cfd7d0; }
+.activity-hint { margin: 6px 0 0; color: #a9a08f; font-size: 8px; line-height: 1.7; }
+
 .page-heading-row { align-items: flex-end; margin-bottom: 26px; }.page-heading-row .button { margin-bottom: 3px; }
 .library-toolbar, .notes-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding-bottom: 14px; border-bottom: 1px solid #e8ece7; }.filter-pills { display: flex; align-items: center; gap: 5px; }.filter-pill { min-height: 29px; display: inline-flex; align-items: center; gap: 6px; padding: 0 11px; border: 0; border-radius: 7px; color: #89948d; background: transparent; font-size: 9px; }.filter-pill:hover { color: #57836a; background: #eff5ef; }.filter-pill.selected { color: #427859; background: #e9f2e9; font-weight: 600; }.filter-pill span { min-width: 16px; padding: 2px 4px; border-radius: 4px; color: #7f9384; background: #dcebdd; font-size: 8px; text-align: center; }.toolbar-actions { display: flex; align-items: center; gap: 7px; }.toolbar-actions .button { min-height: 30px; padding: 0 9px; font-size: 9px; }.view-toggle { display: flex; gap: 2px; padding: 3px; border: 1px solid #e8ece7; border-radius: 8px; background: #fff; }.view-toggle button { width: 26px; height: 24px; display: grid; place-items: center; border: 0; border-radius: 5px; color: #9aa49e; background: transparent; }.view-toggle button.selected { color: #42785a; background: #eaf3eb; }
 .library-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 15px; padding: 20px 0 4px; }.library-material-card .material-cover { height: 156px; }.library-material-card .cover-art { width: 105px; height: 90px; }.library-material-card .cover-glyph { width: 55px; height: 55px; font-size: 22px; }.library-material-card .material-card-info h3 { font-size: 11px; }

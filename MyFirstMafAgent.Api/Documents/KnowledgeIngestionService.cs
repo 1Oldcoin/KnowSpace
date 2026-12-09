@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using DocumentFormat.OpenXml.Packaging;
 using Microsoft.Extensions.Options;
 using MyFirstMafAgent.Api.Application.Knowledge;
+using MyFirstMafAgent.Api.Domain.Knowledge;
 using MyFirstMafAgent.Api.Infrastructure;
 using MyFirstMafAgent.Api.Models;
 using MyFirstMafAgent.Api.Options;
@@ -12,6 +13,21 @@ using MyFirstMafAgent.Api.Persistence;
 using UglyToad.PdfPig;
 
 namespace MyFirstMafAgent.Api.Documents;
+
+/// <summary>
+/// 解析进度出口：进度百分比 + 阶段名。
+///
+/// <para>
+/// 刻意做成回调，而不是让任务处理器另起循环去轮询 <c>kb_documents</c>：
+/// 轮询方与解析方跑在同一个 <c>SqlSugarScope</c> 执行上下文里，会并发使用<b>同一条</b>
+/// Npgsql 连接；解析一旦进入 <see cref="KnowledgeBaseStore.PublishChunksAsync"/> 的写入事务，
+/// 轮询查询就会和它互相踩踏（表现为任务侧的随机内部异常，资料则卡在 Processing）。
+/// </para>
+/// </summary>
+/// <param name="progress">进度百分比（0-100）。</param>
+/// <param name="stage">当前阶段的中文描述。</param>
+/// <param name="cancellationToken">取消令牌。</param>
+public delegate Task DocumentProgressReporter(int progress, string stage, CancellationToken cancellationToken);
 
 public sealed class KnowledgeIngestionService(
     LocalDocumentStore documentStore,
@@ -116,15 +132,51 @@ public sealed class KnowledgeIngestionService(
         return true;
     }
 
-    public async Task ProcessAsync(QueuedDocument file, CancellationToken cancellationToken)
+    /// <summary>
+    /// 解析一篇资料：抽取文本（含音视频转写）→ 分块 → 发布内容版本 → 生成摘要。
+    ///
+    /// <para>
+    /// 进度通过 <paramref name="reportProgress"/> 主动上报，调用方<b>不要</b>在解析期间轮询资料表
+    /// （原因见 <see cref="DocumentProgressReporter"/>）。回调失败只记日志，不影响解析结果。
+    /// </para>
+    /// </summary>
+    /// <param name="file">已抢占到的排队资料。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <param name="reportProgress">进度回调；非任务调用方可以不传。</param>
+    public async Task ProcessAsync(
+        QueuedDocument file,
+        CancellationToken cancellationToken,
+        DocumentProgressReporter? reportProgress = null)
     {
+        // 进度写库与回调必须成对出现：库里那份给资料列表/详情用，回调那份给任务中心用。
+        async Task SetProgressAsync(int progress, string stage)
+        {
+            await knowledgeBase.UpdateDocumentProgressAsync(file.Id, progress, stage, cancellationToken);
+            if (reportProgress is null) return;
+
+            try
+            {
+                await reportProgress(progress, stage, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                // 进度只是可观测性：上报失败（任务已被回收、连接抖动）不能把解析本身判死。
+                logger.LogWarning(exception,
+                    "Progress report failed for {DocumentId} at {Progress}%", file.Id, progress);
+            }
+        }
+
         try
         {
             string text;
             IReadOnlyList<string>? timelineChunks = null;
             if (LocalDocumentStore.IsVideoExtension(file.Extension))
             {
-                var video = await ProcessVideoAsync(file, cancellationToken);
+                var video = await ProcessVideoAsync(file, SetProgressAsync, cancellationToken);
                 var transcript = FormatTranscript(video.Transcript);
                 var sourceSections = new List<string>();
                 if (!string.IsNullOrWhiteSpace(transcript)) sourceSections.Add($"语音转写：\n{transcript}");
@@ -134,7 +186,7 @@ public sealed class KnowledgeIngestionService(
                 if (string.IsNullOrWhiteSpace(summarySource))
                     throw new InvalidOperationException("视频中没有可用于总结的语音或关键画面内容。");
 
-                await knowledgeBase.UpdateDocumentProgressAsync(file.Id, 65, "生成视频摘要", cancellationToken);
+                await SetProgressAsync(65, "生成视频摘要");
                 // 摘要是"锦上添花"：它需要聊天模型，离线环境配不到。
                 // 之前这里任其抛出，结果明明已经转写成功的字幕被一起丢掉，整篇资料变成 Failed。
                 var summary = string.Empty;
@@ -166,21 +218,28 @@ public sealed class KnowledgeIngestionService(
             }
             else if (LocalDocumentStore.IsAudioExtension(file.Extension))
             {
-                var audio = await ProcessAudioAsync(file, cancellationToken);
+                var audio = await ProcessAudioAsync(file, SetProgressAsync, cancellationToken);
                 text = audio.Text;
                 timelineChunks = audio.Chunks;
             }
             else
             {
-                await knowledgeBase.UpdateDocumentProgressAsync(file.Id, 10, "提取文档内容", cancellationToken);
-                text = await ExtractTextAsync(file, cancellationToken);
+                await SetProgressAsync(10, "提取文档内容");
+                text = await ExtractTextAsync(file, SetProgressAsync, cancellationToken);
             }
 
-            var parts = timelineChunks is { Count: > 0 } ? timelineChunks : SplitIntoChunks(text);
+            // 清洗必须早于切片与哈希：文本里的孤立代理项既算不进稳定哈希，
+            // 又会在写库时被 Npgsql 的严格 UTF-8 编码拒绝；Unicode 非字符虽然能入库，
+            // 却会让向量模型的 ICU 归一化失败（见 TextSanitizer 注释）。
+            text = TextSanitizer.RemoveUnsafeCodePoints(text);
+            var parts = (timelineChunks is { Count: > 0 } ? timelineChunks : SplitIntoChunks(text))
+                .Select(TextSanitizer.RemoveUnsafeCodePoints)
+                .Where(part => part.Length > 0)
+                .ToList();
             if (parts.Count == 0)
                 throw new InvalidOperationException("No searchable text could be extracted from the file.");
 
-            await knowledgeBase.UpdateDocumentProgressAsync(file.Id, 70, "写入内容版本", cancellationToken);
+            await SetProgressAsync(70, "写入内容版本");
             var fileHash = await ComputeFileHashAsync(file.StoragePath, cancellationToken);
             var contentHash = ComputeSha256(text);
             var version = await knowledgeBase.PublishChunksAsync(
@@ -194,11 +253,26 @@ public sealed class KnowledgeIngestionService(
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             logger.LogError(exception, "Document ingestion failed for {DocumentId}, {FileName}", file.Id, file.FileName);
-            await knowledgeBase.SetDocumentStatusAsync(file.Id, "Failed", exception.Message, cancellationToken);
+
+            // 写回失败状态本身也可能失败（例如连接已被并发使用破坏）。
+            // 这里既不能掩盖原始异常，也不能让资料停在 Processing——任务处理器会兜底释放，
+            // 但如果在这里就把异常重新抛出，处理器拿到的原因会变成写库错误，反而看不到真正的原因。
+            try
+            {
+                await knowledgeBase.SetDocumentStatusAsync(file.Id, "Failed", exception.Message, cancellationToken);
+            }
+            catch (Exception writeException) when (writeException is not OperationCanceledException)
+            {
+                logger.LogError(writeException,
+                    "Failed to record ingestion failure for {DocumentId}; the job handler will release it", file.Id);
+            }
         }
     }
 
-    private async Task<string> ExtractTextAsync(QueuedDocument file, CancellationToken cancellationToken)
+    private async Task<string> ExtractTextAsync(
+        QueuedDocument file,
+        Func<int, string, Task> setProgress,
+        CancellationToken cancellationToken)
     {
         switch (file.Extension)
         {
@@ -219,7 +293,7 @@ public sealed class KnowledgeIngestionService(
             case ".jpeg":
             case ".webp":
             case ".gif":
-                return await DescribeImageSafelyAsync(file, cancellationToken);
+                return await DescribeImageSafelyAsync(file, setProgress, cancellationToken);
             default:
                 throw new InvalidOperationException($"Unsupported file type: {file.Extension}");
         }
@@ -234,9 +308,12 @@ public sealed class KnowledgeIngestionService(
     /// 那样用户连原图都看不到。所以失败时退化为一段可检索的兜底文本，并记一条 warning。
     /// </para>
     /// </summary>
-    private async Task<string> DescribeImageSafelyAsync(QueuedDocument file, CancellationToken cancellationToken)
+    private async Task<string> DescribeImageSafelyAsync(
+        QueuedDocument file,
+        Func<int, string, Task> setProgress,
+        CancellationToken cancellationToken)
     {
-        await knowledgeBase.UpdateDocumentProgressAsync(file.Id, 30, "识别图片内容", cancellationToken);
+        await setProgress(30, "识别图片内容");
         try
         {
             var description = await modelClient.DescribeImageAsync(file.StoragePath, cancellationToken);
@@ -262,7 +339,10 @@ public sealed class KnowledgeIngestionService(
     ///
     /// <para>没有语音内容（纯音乐/环境音）时不报错，而是发布一条可检索的兜底文本——用户要的是“能存下来”。</para>
     /// </summary>
-    private async Task<(string Text, IReadOnlyList<string>? Chunks)> ProcessAudioAsync(QueuedDocument file, CancellationToken cancellationToken)
+    private async Task<(string Text, IReadOnlyList<string>? Chunks)> ProcessAudioAsync(
+        QueuedDocument file,
+        Func<int, string, Task> setProgress,
+        CancellationToken cancellationToken)
     {
         var media = mediaOptions.Value;
         var tempDirectory = Path.Combine(Path.GetTempPath(), "MyFirstMafAgent", Guid.NewGuid().ToString("N"));
@@ -270,19 +350,19 @@ public sealed class KnowledgeIngestionService(
         var audioPath = Path.Combine(tempDirectory, "audio.wav");
         try
         {
-            await knowledgeBase.UpdateDocumentProgressAsync(file.Id, 15, "提取音频", cancellationToken);
+            await setProgress(15, "提取音频");
             var ffmpegPath = GetFfmpegPath(media.FfmpegPath);
             await RunProcessAsync(ffmpegPath,
                 ["-y", "-i", file.StoragePath, "-vn", "-ac", "1", "-ar", "16000", audioPath], cancellationToken);
 
-            await knowledgeBase.UpdateDocumentProgressAsync(file.Id, 40, "Whisper 语音转写", cancellationToken);
+            await setProgress(40, "Whisper 语音转写");
             var segments = await whisperTranscriber.TranscribeAsync(audioPath, cancellationToken);
             var transcript = FormatTranscript(segments);
 
             if (string.IsNullOrWhiteSpace(transcript))
                 return ($"音频资料：{file.FileName}（未检测到语音内容）", null);
 
-            await knowledgeBase.UpdateDocumentProgressAsync(file.Id, 65, "生成音频摘要", cancellationToken);
+            await setProgress(65, "生成音频摘要");
             var summary = string.Empty;
             try
             {
@@ -334,7 +414,10 @@ public sealed class KnowledgeIngestionService(
             cancellationToken);
     }
 
-    private async Task<VideoContent> ProcessVideoAsync(QueuedDocument file, CancellationToken cancellationToken)
+    private async Task<VideoContent> ProcessVideoAsync(
+        QueuedDocument file,
+        Func<int, string, Task> setProgress,
+        CancellationToken cancellationToken)
     {
         var media = mediaOptions.Value;
         var tempDirectory = Path.Combine(Path.GetTempPath(), "MyFirstMafAgent", Guid.NewGuid().ToString("N"));
@@ -342,15 +425,15 @@ public sealed class KnowledgeIngestionService(
         var audioPath = Path.Combine(tempDirectory, "audio.wav");
         try
         {
-            await knowledgeBase.UpdateDocumentProgressAsync(file.Id, 10, "提取视频音轨", cancellationToken);
+            await setProgress(10, "提取视频音轨");
             var ffmpegPath = GetFfmpegPath(media.FfmpegPath);
             await RunProcessAsync(ffmpegPath,
                 ["-y", "-i", file.StoragePath, "-vn", "-ac", "1", "-ar", "16000", audioPath], cancellationToken);
 
-            await knowledgeBase.UpdateDocumentProgressAsync(file.Id, 35, "Whisper 语音转写", cancellationToken);
+            await setProgress(35, "Whisper 语音转写");
             var transcript = await whisperTranscriber.TranscribeAsync(audioPath, cancellationToken);
             var frames = media.EnableVideoFrameAnalysis
-                ? await DescribeKeyFramesAsync(file, tempDirectory, ffmpegPath, media, cancellationToken)
+                ? await DescribeKeyFramesAsync(file, tempDirectory, ffmpegPath, media, setProgress, cancellationToken)
                 : [];
             return new VideoContent(transcript, frames);
         }
@@ -380,9 +463,10 @@ public sealed class KnowledgeIngestionService(
         string tempDirectory,
         string ffmpegPath,
         MediaOptions media,
+        Func<int, string, Task> setProgress,
         CancellationToken cancellationToken)
     {
-        await knowledgeBase.UpdateDocumentProgressAsync(file.Id, 45, "抽取关键画面", cancellationToken);
+        await setProgress(45, "抽取关键画面");
 
         var framesDirectory = Path.Combine(tempDirectory, "frames");
         Directory.CreateDirectory(framesDirectory);
@@ -417,7 +501,7 @@ public sealed class KnowledgeIngestionService(
 
         if (frames.Count == 0) return [];
 
-        await knowledgeBase.UpdateDocumentProgressAsync(file.Id, 55, "分析关键画面", cancellationToken);
+        await setProgress(55, "分析关键画面");
 
         var descriptions = new List<MediaSegment>(frames.Count);
         var visionUnavailable = false;
@@ -448,7 +532,7 @@ public sealed class KnowledgeIngestionService(
             if (index == 0 || (index + 1) % 5 == 0 || index == frames.Count - 1)
             {
                 var progress = 55 + (int)(10d * (index + 1) / frames.Count);
-                await knowledgeBase.UpdateDocumentProgressAsync(file.Id, progress, "分析关键画面", cancellationToken);
+                await setProgress(progress, "分析关键画面");
             }
         }
 
@@ -635,7 +719,19 @@ public sealed class KnowledgeIngestionService(
 
     private static List<string> SplitIntoChunks(string text) => SplitText(text, ChunkSize, ChunkOverlap);
 
-    private static List<string> SplitText(string text, int chunkSize, int overlap)
+    /// <summary>
+    /// 按字符数切片，并尽量切在句子边界上。
+    ///
+    /// <para>
+    /// 切点与回退起点都不能落在代理对（emoji、CJK 扩展区汉字）中间：半对代理项无法被严格 UTF-8 编码，
+    /// 会让 <c>PublishChunksAsync</c> 的写库事务直接失败，表现为「资料解析失败」且永远重试不过。
+    /// </para>
+    /// </summary>
+    /// <param name="text">原始文本。</param>
+    /// <param name="chunkSize">单个切片的字符数上限。</param>
+    /// <param name="overlap">相邻切片的重叠字符数。</param>
+    /// <returns>切片列表；空文本返回空列表。</returns>
+    internal static List<string> SplitText(string text, int chunkSize, int overlap)
     {
         var chunks = new List<string>();
         var remaining = text.Trim();
@@ -646,12 +742,23 @@ public sealed class KnowledgeIngestionService(
             {
                 var boundary = remaining.LastIndexOfAny(['\n', '。', '！', '？', '.', '!', '?', ' '], length - 1, Math.Min(length, 300));
                 if (boundary > chunkSize / 2) length = boundary + 1;
+
+                if (length > 1 && char.IsHighSurrogate(remaining[length - 1])) length--;
             }
+
             var chunk = remaining[..length].Trim();
             if (chunk.Length > 0) chunks.Add(chunk);
             if (length >= remaining.Length) break;
-            remaining = remaining[Math.Max(1, length - overlap)..].TrimStart();
+
+            var next = Math.Max(1, length - overlap);
+            // 回退起点落在低代理项上时，说明它跟前一个字符构成代理对，整体后移/前移一格。
+            if (next < remaining.Length && char.IsLowSurrogate(remaining[next]))
+                next = next == 1 ? 2 : next - 1;
+            if (next >= remaining.Length) break;
+
+            remaining = remaining[next..].TrimStart();
         }
+
         return chunks;
     }
 

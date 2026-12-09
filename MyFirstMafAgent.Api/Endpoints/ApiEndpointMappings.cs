@@ -6,6 +6,7 @@ public static class ApiEndpointMappings
     {
         endpoints.MapHealthEndpoints();
         endpoints.MapKnowledgeEndpoints();
+        endpoints.MapEntityEndpoints();
         endpoints.MapIndexEndpoints();
         endpoints.MapCompanionEndpoints();
         endpoints.MapTopicEndpoints();
@@ -20,5 +21,7 @@ public static class ApiEndpointMappings
         endpoints.MapPluginEndpoints();
         endpoints.MapAgentClientEndpoints();
         endpoints.MapJobEndpoints();
+        endpoints.MapTodoEndpoints();
+        endpoints.MapBackupEndpoints();
     }
 }

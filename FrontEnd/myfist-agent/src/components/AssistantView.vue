@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowDown, BookOpen, Check, CornerDownLeft, Download, FileText, FolderOpen, Globe, MessageCircle, MoreHorizontal, NotebookPen, Pencil, Play, Plus, Send, Sparkles, Trash2, UserRound, Wrench } from 'lucide-vue-next'
+import { ArrowDown, BookOpen, Check, CornerDownLeft, Download, FileText, FolderOpen, Globe, MessageCircle, MoreHorizontal, NotebookPen, Pencil, Play, Plus, Send, Sparkles, Square, Trash2, UserRound, Wrench } from 'lucide-vue-next'
 import type { ChatToolOptions, KnowledgeChatSession } from '../services/api'
 import type { AssistantMessage } from '../types'
 
@@ -18,9 +18,13 @@ const props = defineProps<{
   toolOptions: Required<ChatToolOptions>
   /** 全局总闸（Agent:EnableToolCalling）关闭时，工具开关不可用。 */
   toolsAvailable: boolean
+  /** 正在流式生成，且服务端支持中止。 */
+  canStop?: boolean
 }>()
 const emit = defineEmits<{
   send: [message: string]
+  /** 用户点了「停止生成」；App 中止请求后不落库。 */
+  stop: []
   newChat: []
   selectSession: [sessionId: string]
   renameSession: [sessionId: string]
@@ -305,7 +309,7 @@ function canSaveAsNote(message: AssistantMessage) {
             </div>
           </Transition>
         </div>
-        <div class="chat-composer-wrap"><div class="chat-composer"><div class="composer-tools"><button type="button" class="composer-tool" :class="{ on: toolOptions.enableToolCalling && toolsAvailable, muted: !toolsAvailable }" :disabled="!canUseTools" :title="toolsAvailable ? '允许模型调用工具；关闭后只使用知识库资料回答' : '服务端已关闭工具调用'" @click="toggleMaster"><Wrench :size="12" /> 工具</button><button type="button" class="composer-tool" :class="{ on: toolOptions.enableToolCalling && toolOptions.enableWebSearch, muted: !toolOptions.enableToolCalling || !toolsAvailable }" :disabled="!canUseTools || !toolOptions.enableToolCalling" title="允许模型联网搜索知识库以外的实时信息" @click="toggleWebSearch"><Globe :size="12" /> 联网搜索</button><button type="button" class="composer-tool" :class="{ on: toolOptions.enableToolCalling && toolOptions.enableFileAccess, muted: !toolOptions.enableToolCalling || !toolsAvailable }" :disabled="!canUseTools || !toolOptions.enableToolCalling" title="允许模型查看授权目录、工作目录与资料原文" @click="toggleFileAccess"><FolderOpen :size="12" /> 本地文件</button><span class="composer-tool-hint">{{ toolHint }}</span></div><textarea v-model="draft" rows="1" placeholder="输入你的问题，按 Enter 发送" @keydown.enter.exact.prevent="submit"></textarea><div class="composer-bottom"><span class="composer-hint"><span><BookOpen :size="13" /> {{ toolOptions.enableToolCalling ? '工具增强问答' : '知识库问答' }}</span><span><ArrowDown :size="13" /> Enter 发送</span></span><button class="send-button" :disabled="!draft.trim() || busy || sessionsLoading" aria-label="发送" @click="submit"><Send :size="17" /></button></div></div><p class="assistant-disclaimer">回答优先基于已处理资料；开启工具后模型可检索知识库以外的信息，AI 生成内容可能不准确，请核对引用来源。</p></div>
+        <div class="chat-composer-wrap"><div class="chat-composer"><div class="composer-tools"><button type="button" class="composer-tool" :class="{ on: toolOptions.enableToolCalling && toolsAvailable, muted: !toolsAvailable }" :disabled="!canUseTools" :title="toolsAvailable ? '允许模型调用工具；关闭后只使用知识库资料回答' : '服务端已关闭工具调用'" @click="toggleMaster"><Wrench :size="12" /> 工具</button><button type="button" class="composer-tool" :class="{ on: toolOptions.enableToolCalling && toolOptions.enableWebSearch, muted: !toolOptions.enableToolCalling || !toolsAvailable }" :disabled="!canUseTools || !toolOptions.enableToolCalling" title="允许模型联网搜索知识库以外的实时信息" @click="toggleWebSearch"><Globe :size="12" /> 联网搜索</button><button type="button" class="composer-tool" :class="{ on: toolOptions.enableToolCalling && toolOptions.enableFileAccess, muted: !toolOptions.enableToolCalling || !toolsAvailable }" :disabled="!canUseTools || !toolOptions.enableToolCalling" title="允许模型查看授权目录、工作目录与资料原文" @click="toggleFileAccess"><FolderOpen :size="12" /> 本地文件</button><span class="composer-tool-hint">{{ toolHint }}</span></div><textarea v-model="draft" rows="1" placeholder="输入你的问题，按 Enter 发送" @keydown.enter.exact.prevent="submit"></textarea><div class="composer-bottom"><span class="composer-hint"><span><BookOpen :size="13" /> {{ toolOptions.enableToolCalling ? '工具增强问答' : '知识库问答' }}</span><span><ArrowDown :size="13" /> Enter 发送</span></span><button v-if="busy && canStop" class="send-button send-button-stop" aria-label="停止生成" title="停止生成" @click="emit('stop')"><Square :size="14" /></button><button v-else class="send-button" :disabled="!draft.trim() || busy || sessionsLoading" aria-label="发送" @click="submit"><Send :size="17" /></button></div></div><p class="assistant-disclaimer">回答优先基于已处理资料；开启工具后模型可检索知识库以外的信息，AI 生成内容可能不准确，请核对引用来源。</p></div>
       </div>
     </div>
   </section>

@@ -89,6 +89,21 @@ public sealed class ToolCallingAgent(
         return builder.ToString().TrimEnd();
     }
 
+    /// <summary>当前选中的模型端点；流式链路需要它直接发起请求。</summary>
+    public ModelEndpointOptions SelectedModel => llmSettings.Selected;
+
+    /// <summary>
+    /// 解析本轮实际可用的工具集（用户偏好与全局总闸在 registry 内合并）。
+    /// 流式链路据此判断「能不能稳定地逐字输出」。
+    /// </summary>
+    /// <param name="knowledgeBaseId">当前知识库。</param>
+    /// <param name="preferences">本轮用户偏好。</param>
+    /// <param name="cancellationToken">取消标记。</param>
+    /// <returns>可用工具列表。</returns>
+    public Task<IReadOnlyList<AgentToolDefinition>> GetToolsAsync(
+        Guid? knowledgeBaseId, AgentPreferences preferences, CancellationToken cancellationToken) =>
+        toolRegistry.GetToolsAsync(new AgentToolContext(knowledgeBaseId), cancellationToken, preferences);
+
     public async Task<AgentAnswer> AskAsync(
         string message,
         Guid? knowledgeBaseId,

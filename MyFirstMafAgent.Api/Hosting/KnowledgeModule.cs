@@ -27,6 +27,15 @@ public static class KnowledgeModule
         services.AddScoped<SummaryService>();
         services.AddScoped<KnowledgeSearchService>();
         services.AddScoped<DocumentContentService>();
+        // 活跃度报告：只读统计，不调模型；是后续「学习画像 / 学习计划」的数据地基。
+        services.AddScoped<KnowledgeActivityService>();
+        // 知识图谱（L1）：只读，不调模型，也不参与检索。
+        services.AddScoped<KnowledgeGraphService>();
+        // 学习画像：把活跃度报告提炼成可给学习计划使用的事实；重建任务与手动刷新共用。
+        services.AddScoped<LearningProfileService>();
+        // 概念实体（N5）：抽取是慢操作，走任务；纠错是即时操作，直接调仓储。
+        services.AddScoped<EntityExtractionService>();
+        services.AddScoped<EntityService>();
         // 知识库删除：数据库、磁盘两侧都要清理，因此单独成一个应用服务而不是塞进端点。
         services.AddScoped<KnowledgeBaseDeletionService>();
 

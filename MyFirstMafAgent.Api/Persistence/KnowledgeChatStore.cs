@@ -1,3 +1,4 @@
+using MyFirstMafAgent.Api.Infrastructure.Persistence;
 using SqlSugar;
 
 namespace MyFirstMafAgent.Api.Persistence;
@@ -89,10 +90,8 @@ public sealed class KnowledgeChatStore(SqlSugarScope database)
         return updated > 0;
     }
 
-    public async Task<bool> DeleteSessionAsync(Guid sessionId, Guid knowledgeBaseId, CancellationToken cancellationToken)
-    {
-        await database.Ado.BeginTranAsync();
-        try
+    public Task<bool> DeleteSessionAsync(Guid sessionId, Guid knowledgeBaseId, CancellationToken cancellationToken) =>
+        DatabaseTransaction.UseTransactionAsync(database, async () =>
         {
             var deleted = await database.Deleteable<KnowledgeChatSessionSchemaEntity>()
                 .Where(session => session.Id == sessionId && session.KnowledgeBaseId == knowledgeBaseId)
@@ -104,23 +103,15 @@ public sealed class KnowledgeChatStore(SqlSugarScope database)
                     .Where(message => message.SessionId == sessionId)
                     .ExecuteCommandAsync(cancellationToken);
 
-            await database.Ado.CommitTranAsync();
             return deleted > 0;
-        }
-        catch
-        {
-            await database.Ado.RollbackTranAsync();
-            throw;
-        }
-    }
+        });
 
-    public async Task<int> DeleteSessionsAsync(Guid knowledgeBaseId, IReadOnlyCollection<Guid> sessionIds, CancellationToken cancellationToken)
+    public Task<int> DeleteSessionsAsync(Guid knowledgeBaseId, IReadOnlyCollection<Guid> sessionIds, CancellationToken cancellationToken)
     {
         var ids = sessionIds.Where(id => id != Guid.Empty).Distinct().ToList();
-        if (ids.Count == 0) return 0;
+        if (ids.Count == 0) return Task.FromResult(0);
 
-        await database.Ado.BeginTranAsync();
-        try
+        return DatabaseTransaction.UseTransactionAsync(database, async () =>
         {
             var ownedIds = await database.Queryable<KnowledgeChatSessionSchemaEntity>()
                 .Where(session => session.KnowledgeBaseId == knowledgeBaseId && ids.Contains(session.Id))
@@ -136,14 +127,8 @@ public sealed class KnowledgeChatStore(SqlSugarScope database)
                     .Where(message => ownedIds.Contains(message.SessionId))
                     .ExecuteCommandAsync(cancellationToken);
 
-            await database.Ado.CommitTranAsync();
             return deleted;
-        }
-        catch
-        {
-            await database.Ado.RollbackTranAsync();
-            throw;
-        }
+        });
     }
 
     public async Task<bool> SessionBelongsToKnowledgeBaseAsync(Guid sessionId, Guid knowledgeBaseId, CancellationToken cancellationToken) =>
@@ -176,10 +161,8 @@ public sealed class KnowledgeChatStore(SqlSugarScope database)
         string assistantMessage,
         IReadOnlyList<KnowledgeChatCitation>? citations,
         KnowledgeChatAnswerMeta? answerMeta,
-        CancellationToken cancellationToken)
-    {
-        await database.Ado.BeginTranAsync();
-        try
+        CancellationToken cancellationToken) =>
+        await DatabaseTransaction.UseTransactionAsync(database, async () =>
         {
             var title = userMessage.Trim();
             if (title.Length > 100) title = title[..100];
@@ -208,14 +191,8 @@ public sealed class KnowledgeChatStore(SqlSugarScope database)
                 }
             }).ExecuteCommandAsync(cancellationToken);
 
-            await database.Ado.CommitTranAsync();
-        }
-        catch
-        {
-            await database.Ado.RollbackTranAsync();
-            throw;
-        }
-    }
+            return true;
+        });
 
     private async Task<List<KnowledgeChatMessageRow>> QuerySessionMessagesAsync(
         Guid sessionId,

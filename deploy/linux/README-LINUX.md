@@ -102,9 +102,9 @@ docker compose --profile external up -d --build
 
 ```bash
 # 1) 把包传上去并解开
-scp Zhijian-linux-x64-1.0.3.tar.gz user@host:/tmp/
+scp Zhijian-linux-x64-1.0.5.tar.gz user@host:/tmp/
 ssh user@host
-tar xzf /tmp/Zhijian-linux-x64-1.0.3.tar.gz -C /tmp/
+tar xzf /tmp/Zhijian-linux-x64-1.0.5.tar.gz -C /tmp/
 
 # 2) 装
 sudo bash /tmp/Zhijian-linux-x64/deploy/linux/install.sh \

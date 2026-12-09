@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Archive, ArrowDownToLine, ArrowUpFromLine, Boxes, Check, Cloud, Copy, Cpu, Database, Download, KeyRound, LoaderCircle, Mic, Plug, Power, RefreshCw, RotateCcw, Save, Server, SlidersHorizontal, Sparkles, Trash2, Upload, UserRound } from 'lucide-vue-next'
+import { Archive, ArrowDownToLine, ArrowUpFromLine, Boxes, Check, Cloud, Copy, Cpu, Database, Download, HardDriveDownload, KeyRound, LoaderCircle, Mic, Plug, Power, RefreshCw, RotateCcw, Save, Server, SlidersHorizontal, Sparkles, Trash2, Upload, UserRound } from 'lucide-vue-next'
 import { deleteWhisperModel, downloadWhisperModel, exportKnowledgeBasePackage, getWhisperModelStatus, importWhisperModel, importKnowledgeBasePackage } from '../services/api'
 import { getAgentInfo, getMcpStatus, importLocalEmbeddingSpec, listAgentTools, probeEmbeddingSpec, registerCloudEmbeddingSpec } from '../services/api'
+import { cancelPendingRestore, exportBackup, getBackupStatus, inspectBackup, stageBackupRestore } from '../services/api'
 import { getLocalMcpConfig } from '../services/api'
 import { normalizeAgentSettings } from '../services/api'
-import type { AgentInfo, AgentSettings, AgentToolInfo, AppSettings, EmbeddingSpec, KnowledgeBase, KnowledgePackageImportResult, McpStatus, SaveSettingsPayload, WhisperModelStatus } from '../services/api'
+import type { AgentInfo, AgentSettings, AgentToolInfo, AppSettings, BackupManifestView, BackupStatus, EmbeddingSpec, KnowledgeBase, KnowledgePackageImportResult, McpStatus, SaveSettingsPayload, WhisperModelStatus } from '../services/api'
+import { confirmAction } from '../services/dialog'
 import type { ViewName } from '../types'
 
 const props = defineProps<{
@@ -242,8 +244,12 @@ interface DesktopHostBridge {
   installUpdate: () => Promise<{ ok: boolean; error?: string }>
   onUpdateStatus: (callback: (state: DesktopUpdateState) => void) => () => void
   getBackendState: () => Promise<{ mode: 'spawned' | 'attached'; processId: number | null; stopBackendOnExit: boolean }>
-  getPrefs: () => Promise<{ stopBackendOnExit: boolean }>
-  setPrefs: (patch: { stopBackendOnExit?: boolean }) => Promise<{ stopBackendOnExit: boolean }>
+  getPrefs: () => Promise<{ stopBackendOnExit: boolean; closeToTray: boolean; trayHintShown: boolean }>
+  setPrefs: (patch: { stopBackendOnExit?: boolean; closeToTray?: boolean }) => Promise<{ stopBackendOnExit: boolean; closeToTray: boolean; trayHintShown: boolean }>
+  showWindow?: (view?: string) => Promise<void>
+  getReminderState?: () => Promise<{ muted: boolean; mutedUntil: string | null }>
+  setReminderMute?: (minutes: number) => Promise<{ muted: boolean; mutedUntil: string | null }>
+  onNavigate?: (callback: (view: string) => void) => () => void
 }
 
 const desktopHost = (window as unknown as { desktopHost?: DesktopHostBridge }).desktopHost
@@ -338,6 +344,8 @@ async function installDesktopUpdate() {
 // 退出时主进程会先给 /api/desktop/shutdown 发一条命令，让后端连同便携数据库优雅退出。
 const backendState = ref<{ mode: 'spawned' | 'attached'; processId: number | null } | null>(null)
 const stopBackendOnExit = ref(false)
+/** 点 × 是否隐藏到托盘；默认开，否则关窗后到点提醒就没了。 */
+const closeToTray = ref(true)
 const backendPrefBusy = ref(false)
 const backendError = ref('')
 
@@ -352,8 +360,24 @@ async function initDesktopBackend() {
     const state = await desktopHost.getBackendState()
     backendState.value = { mode: state.mode, processId: state.processId }
     stopBackendOnExit.value = state.stopBackendOnExit
+    const prefs = await desktopHost.getPrefs()
+    closeToTray.value = prefs.closeToTray
   } catch (error) {
     backendError.value = errorText(error)
+  }
+}
+
+async function setCloseToTray(next: boolean) {
+  if (!desktopHost || backendPrefBusy.value) return
+  backendPrefBusy.value = true
+  backendError.value = ''
+  try {
+    const prefs = await desktopHost.setPrefs({ closeToTray: next })
+    closeToTray.value = prefs.closeToTray
+  } catch (error) {
+    backendError.value = errorText(error)
+  } finally {
+    backendPrefBusy.value = false
   }
 }
 
@@ -371,8 +395,8 @@ async function setStopBackendOnExit(next: boolean) {
   }
 }
 
-onMounted(() => { void loadAgentInfo(); void loadWhisperStatus(); void initDesktopUpdate(); void initDesktopBackend() })
-watch(() => props.apiOnline, online => { if (online) { void loadAgentInfo(); void loadWhisperStatus() } })
+onMounted(() => { void loadAgentInfo(); void loadWhisperStatus(); void loadBackupStatus(); void initDesktopUpdate(); void initDesktopBackend() })
+watch(() => props.apiOnline, online => { if (online) { void loadAgentInfo(); void loadWhisperStatus(); void loadBackupStatus() } })
 
 watch(() => props.settings, (settings) => {
   if (!settings) return
@@ -641,6 +665,115 @@ function providerLabel(provider: string) {
   return provider === 'onnx-local' ? '本地' : '云端'
 }
 
+// ---- 整机备份与恢复 ----
+//
+// 恢复刻意做成「暂存 + 重启」：运行中覆盖业务表会让索引 Worker 与任务调度读到半恢复的数据。
+// 界面因此只负责上传、校验与提示重启，不假装「点一下就恢复完了」。
+
+const backupStatus = ref<BackupStatus | null>(null)
+const backupBusy = ref(false)
+const backupMessage = ref('')
+const backupError = ref('')
+const backupInspection = ref<BackupManifestView | null>(null)
+const backupRestoreInput = ref<HTMLInputElement>()
+let pendingRestoreFile: File | null = null
+
+/** 读取当前部署是否支持备份；失败不弹错（服务端部署本来就不支持）。 */
+async function loadBackupStatus() {
+  if (!props.apiOnline) return
+  try {
+    backupStatus.value = await getBackupStatus()
+  } catch {
+    backupStatus.value = null
+  }
+}
+
+function resetBackupFeedback() {
+  backupMessage.value = ''
+  backupError.value = ''
+  backupInspection.value = null
+}
+
+async function downloadFullBackup() {
+  if (backupBusy.value) return
+  resetBackupFeedback()
+  backupBusy.value = true
+  try {
+    const blob = await exportBackup()
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `Zhijian-backup-${new Date().toISOString().slice(0, 10)}.zip`
+    link.click()
+    URL.revokeObjectURL(url)
+    backupMessage.value = `备份已开始下载（${formatSize(blob.size)}）。建议把它存到这台机器之外。`
+  } catch (error) {
+    backupError.value = errorText(error)
+  } finally {
+    backupBusy.value = false
+  }
+}
+
+function pickRestoreFile() {
+  backupRestoreInput.value?.click()
+}
+
+async function onRestoreFileSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+
+  resetBackupFeedback()
+  pendingRestoreFile = file
+  backupBusy.value = true
+  try {
+    backupInspection.value = await inspectBackup(file)
+  } catch (error) {
+    pendingRestoreFile = null
+    backupError.value = errorText(error)
+  } finally {
+    backupBusy.value = false
+  }
+}
+
+async function confirmRestore() {
+  if (!pendingRestoreFile || backupBusy.value) return
+  const confirmed = await confirmAction({
+    title: '导入备份包',
+    message: '恢复只会写入空实例。当前实例已有数据时，应用重启后会拒绝覆盖并保留备份包。继续？',
+    confirmText: '暂存',
+    tone: 'danger',
+  })
+  if (!confirmed) return
+
+  backupBusy.value = true
+  try {
+    await stageBackupRestore(pendingRestoreFile)
+    backupInspection.value = null
+    pendingRestoreFile = null
+    backupMessage.value = '已暂存。请退出并重新打开应用，恢复会在启动时自动执行。'
+    await loadBackupStatus()
+  } catch (error) {
+    backupError.value = errorText(error)
+  } finally {
+    backupBusy.value = false
+  }
+}
+
+async function discardPendingRestore() {
+  backupBusy.value = true
+  try {
+    await cancelPendingRestore()
+    backupMessage.value = '已取消待应用的恢复包。'
+    await loadBackupStatus()
+  } catch (error) {
+    backupError.value = errorText(error)
+  } finally {
+    backupBusy.value = false
+  }
+}
+
 function formatSize(bytes: number) {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
   if (bytes < 1024 ** 3) return `${(bytes / 1024 / 1024).toFixed(0)} MB`
@@ -901,10 +1034,20 @@ const whisperReady = computed(() => whisperStatus.value?.exists === true)
           </div>
 
           <div class="settings-agent-switches">
+            <label class="settings-switch" @click.prevent="!backendPrefBusy && setCloseToTray(!closeToTray)">
+              <span class="settings-switch-text">
+                <strong>关闭窗口时最小化到托盘</strong>
+                <small v-if="closeToTray">关闭后窗口隐藏，到点提醒仍会从右下角弹出；从托盘菜单「退出」才会真正结束程序。</small>
+                <small v-else>关闭窗口会直接结束程序，之后的到点提醒只能靠系统计划任务拉起。</small>
+              </span>
+              <input class="settings-switch-input" type="checkbox" :checked="closeToTray" :disabled="backendPrefBusy" @change="setCloseToTray(($event.target as HTMLInputElement).checked)" />
+              <span class="settings-switch-track" :class="{ on: closeToTray, disabled: backendPrefBusy }" aria-hidden="true"><span></span></span>
+            </label>
+
             <label class="settings-switch" @click.prevent="!backendPrefBusy && setStopBackendOnExit(!stopBackendOnExit)">
               <span class="settings-switch-text">
                 <strong>关闭所有服务</strong>
-                <small v-if="stopBackendOnExit">退出时一并停止后端与便携数据库；下次打开窗口会重新拉起。</small>
+                <small v-if="stopBackendOnExit">退出时一并停止后端与便携数据库；下次打开窗口会重新拉起。<strong>退出后就没有后台提醒了</strong>，只剩系统计划任务那一路。</small>
                 <small v-else>退出只关窗口，后端与数据库保持运行，适合当常驻服务用。</small>
               </span>
               <input class="settings-switch-input" type="checkbox" :checked="stopBackendOnExit" :disabled="backendPrefBusy" @change="setStopBackendOnExit(($event.target as HTMLInputElement).checked)" />
@@ -1087,6 +1230,49 @@ const whisperReady = computed(() => whisperStatus.value?.exists === true)
         <ul v-if="packageWarnings.length" class="settings-package-warnings">
           <li v-for="(warning, index) in packageWarnings" :key="index">{{ warning }}</li>
         </ul>
+      </article>
+
+      <article class="settings-card settings-card-wide">
+        <header class="settings-card-head">
+          <span class="settings-icon settings-icon-peach"><HardDriveDownload :size="18" /></span>
+          <div><h2>整机备份与恢复</h2><p>问答历史、笔记、伴侣与分身数据只存在这台机器的数据库里，知识库包导不出它们。这里做的是“整机搬家”。</p></div>
+        </header>
+
+        <p class="settings-package-hint">
+          备份包含：PostgreSQL 转储（全部资料元数据、切片、向量、笔记、专题、问答会话与消息、设置）＋上传的原始文件。
+          恢复只允许导入到空实例：先校验清单与摘要，暂存后**重启应用**才写入。
+        </p>
+
+        <div v-if="backupStatus && !backupStatus.available" class="settings-package-error">
+          {{ backupStatus.reason }}
+        </div>
+
+        <div v-if="backupStatus?.pendingRestore" class="settings-package-message">
+          <Check :size="14" /> 已有一份待应用的恢复包：退出并重新打开应用即可写入。
+        </div>
+
+        <div class="settings-package-actions">
+          <button class="button button-primary" :disabled="!apiOnline || backupBusy || backupStatus?.available === false" @click="downloadFullBackup">
+            <LoaderCircle v-if="backupBusy" :size="15" class="spinning" /><ArrowDownToLine v-else :size="15" /> 备份全部数据
+          </button>
+          <button class="button button-soft" :disabled="!apiOnline || backupBusy" @click="pickRestoreFile">
+            <ArrowUpFromLine :size="15" /> 选择备份包恢复
+          </button>
+          <button v-if="backupStatus?.pendingRestore" class="button button-soft settings-whisper-remove" :disabled="backupBusy" @click="discardPendingRestore">
+            <Trash2 :size="15" /> 取消待恢复
+          </button>
+          <input ref="backupRestoreInput" type="file" accept=".zip,application/zip" class="settings-package-file" @change="onRestoreFileSelected" />
+        </div>
+
+        <div v-if="backupInspection" class="settings-package-message">
+          <Check :size="14" />
+          备份包可识别：创建于 {{ new Date(backupInspection.createdAt).toLocaleString() }}，应用版本 {{ backupInspection.appVersion }}，
+          数据库 {{ formatSize(backupInspection.databaseDumpBytes) }}，上传文件 {{ backupInspection.uploadFileCount }} 个（{{ formatSize(backupInspection.uploadBytes) }}）。
+          <button class="button button-primary" :disabled="backupBusy" @click="confirmRestore">暂存并重启后恢复</button>
+        </div>
+
+        <div v-if="backupMessage" class="settings-package-message"><Check :size="14" />{{ backupMessage }}</div>
+        <div v-if="backupError" class="settings-package-error">{{ backupError }}</div>
       </article>
     </section>
 

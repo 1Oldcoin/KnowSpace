@@ -55,7 +55,8 @@ public static class McpModule
                 .WithHttpTransport(options => options.Stateless = true)
                 .WithTools<KnowledgeMcpTools>()
                 .WithTools<AvatarMcpTools>()
-                .WithTools<ChatHistoryMcpTools>();
+                .WithTools<ChatHistoryMcpTools>()
+                .WithTools<TodoMcpTools>();
 
             // 服务端上的"本机目录"是服务器的文件系统，不能交给远程 Agent。
             if (!profile.IsServer)

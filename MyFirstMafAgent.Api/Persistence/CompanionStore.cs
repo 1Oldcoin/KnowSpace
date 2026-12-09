@@ -23,13 +23,12 @@ public sealed class CompanionStore(SqlSugarScope database)
         return Task.CompletedTask;
     }
 
-    public async Task<CompanionProfile> ImportAsync(string name, string targetSender, string platform, IReadOnlyList<ImportedChatMessage> messages, CancellationToken cancellationToken)
+    public Task<CompanionProfile> ImportAsync(string name, string targetSender, string platform, IReadOnlyList<ImportedChatMessage> messages, CancellationToken cancellationToken)
     {
         var profileId = Guid.NewGuid();
         var createdAt = DateTimeOffset.UtcNow;
 
-        await database.Ado.BeginTranAsync();
-        try
+        return DatabaseTransaction.UseTransactionAsync(database, async () =>
         {
             await database.Insertable(new CompanionProfileSchemaEntity
             {
@@ -54,15 +53,8 @@ public sealed class CompanionStore(SqlSugarScope database)
                 await database.Insertable(entities).ExecuteCommandAsync(cancellationToken);
             }
 
-            await database.Ado.CommitTranAsync();
-        }
-        catch
-        {
-            await database.Ado.RollbackTranAsync();
-            throw;
-        }
-
-        return new CompanionProfile(profileId, name, targetSender, platform, string.Empty, messages.Count, createdAt);
+            return new CompanionProfile(profileId, name, targetSender, platform, string.Empty, messages.Count, createdAt);
+        });
     }
 
     public async Task<IReadOnlyList<CompanionProfile>> ListProfilesAsync(CancellationToken cancellationToken)
@@ -122,10 +114,8 @@ public sealed class CompanionStore(SqlSugarScope database)
         return updated > 0;
     }
 
-    public async Task<bool> DeleteProfileAsync(Guid profileId, CancellationToken cancellationToken)
-    {
-        await database.Ado.BeginTranAsync();
-        try
+    public Task<bool> DeleteProfileAsync(Guid profileId, CancellationToken cancellationToken) =>
+        DatabaseTransaction.UseTransactionAsync(database, async () =>
         {
             var sessionIds = await database.Queryable<CompanionSessionSchemaEntity>()
                 .Where(session => session.ProfileId == profileId)
@@ -150,15 +140,8 @@ public sealed class CompanionStore(SqlSugarScope database)
                 .Where(profile => profile.Id == profileId)
                 .ExecuteCommandAsync(cancellationToken);
 
-            await database.Ado.CommitTranAsync();
             return deleted > 0;
-        }
-        catch
-        {
-            await database.Ado.RollbackTranAsync();
-            throw;
-        }
-    }
+        });
 
     public async Task<CompanionSession> CreateSessionAsync(Guid profileId, string title, CancellationToken cancellationToken)
     {
@@ -311,8 +294,7 @@ public sealed class CompanionStore(SqlSugarScope database)
     {
         if (vectors.Count == 0) return;
 
-        await database.Ado.BeginTranAsync();
-        try
+        await DatabaseTransaction.UseTransactionAsync(database, async () =>
         {
             var ids = vectors.Select(vector => vector.MessageId).ToList();
             for (var offset = 0; offset < ids.Count; offset += 500)
@@ -337,13 +319,8 @@ public sealed class CompanionStore(SqlSugarScope database)
                 }).ExecuteCommandAsync(cancellationToken);
             }
 
-            await database.Ado.CommitTranAsync();
-        }
-        catch
-        {
-            await database.Ado.RollbackTranAsync();
-            throw;
-        }
+            return true;
+        });
     }
 
     /// <summary>删除某个画像的全部向量（重新导入 / 换模型时用）。</summary>

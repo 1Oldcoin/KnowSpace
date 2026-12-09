@@ -18,6 +18,18 @@ public static class JobTypes
     /// 手动同步与定时同步共用同一个处理器，因此任务中心能看到每一次同步。
     /// </summary>
     public const string PluginSync = "plugin.sync";
+
+    /// <summary>
+    /// 学习画像重建：把活跃度报告提炼成画像并落一份按天快照。
+    /// 每天一次，幂等键带日期，因此同一天重复入队不会跑第二遍。
+    /// </summary>
+    public const string ProfileRebuild = "profile.rebuild";
+
+    /// <summary>
+    /// 概念实体抽取：把一份资料的切片交给模型抽出名词，落成实体与提及。
+    /// 幂等键带内容版本，因此重复点击不会重复抽取，重新解析后会自动再抽一次。
+    /// </summary>
+    public const string EntityExtract = "entity.extract";
 }
 
 /// <summary>任务状态。</summary>

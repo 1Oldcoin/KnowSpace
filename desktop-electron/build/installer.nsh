@@ -17,8 +17,20 @@
   DetailPrint "Portable PostgreSQL stop exit code: $0"
 !macroend
 
+; 删掉待办提醒的计划任务。
+; 不删的话，应用卸载后系统仍会在原定时刻拉起一个已经不存在的 exe，
+; 任务计划里也会留一条指向空路径的残留项。
+; 任务名与 desktop-electron/main.js 的 TODO_TASK_NAME 必须一致。
+!macro myFirstMafAgentRemoveTodoTask
+  DetailPrint "Removing todo reminder task..."
+  nsExec::ExecToLog 'schtasks.exe /Delete /TN "Zhijian-TodoNext" /F'
+  Pop $0
+  DetailPrint "Todo task removal exit code: $0"
+!macroend
+
 !macro customUnInstall
   !insertmacro myFirstMafAgentStopPortablePostgres
+  !insertmacro myFirstMafAgentRemoveTodoTask
 !macroend
 
 ; 更新安装（electron-updater）会先静默运行旧版本的卸载器，同样走 customUnInstall，

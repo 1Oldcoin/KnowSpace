@@ -1,4 +1,4 @@
-export type ViewName = 'overview' | 'materials' | 'notes' | 'assistant' | 'companions' | 'avatar' | 'topics' | 'jobs' | 'plugins' | 'mcp' | 'settings'
+export type ViewName = 'overview' | 'materials' | 'notes' | 'graph' | 'assistant' | 'companions' | 'avatar' | 'topics' | 'todos' | 'jobs' | 'plugins' | 'mcp' | 'settings'
 
 export type MaterialKind = 'pdf' | 'html' | 'document' | 'image' | 'video' | 'audio' | 'note'
 

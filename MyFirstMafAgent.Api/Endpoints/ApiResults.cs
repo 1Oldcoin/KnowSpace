@@ -4,6 +4,7 @@ using MyFirstMafAgent.Api.Application.Settings;
 using MyFirstMafAgent.Api.Domain.Avatar;
 using MyFirstMafAgent.Api.Domain.Notes;
 using MyFirstMafAgent.Api.Domain.Study;
+using MyFirstMafAgent.Api.Domain.Todos;
 using MyFirstMafAgent.Api.Domain.Topics;
 
 namespace MyFirstMafAgent.Api.Endpoints;
@@ -37,7 +38,9 @@ internal static class ApiResults
                                                   or TopicValidationException
                                                   or SettingsValidationException
                                                   or AvatarValidationException
+                                                  or TodoValidationException
                                                   or KnowledgePackageException
+                                                  or EntityValidationException
                                                   or ArgumentException)
         {
             return Results.BadRequest(new { error = exception.Message });

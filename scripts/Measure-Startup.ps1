@@ -46,7 +46,16 @@ if (-not $ApiExe -or -not (Test-Path $ApiExe)) {
     throw "Zhijian.Api.exe not found. Run scripts\Publish-Portable.ps1 -Target desktop first."
 }
 
+# 内容根：发布产物就是 exe 所在目录；直接跑 bin 下的 exe 时必须回到项目目录，
+# 因为 ExternalTools（pgSQL / ffmpeg / ONNX 模型）只在源代码目录里，不随构建复制。
+$workDir = Split-Path -Parent $ApiExe
+if ($workDir -notmatch '[\\/]publish[\\/]') {
+    $projectDir = Join-Path $root 'MyFirstMafAgent.Api'
+    if (Test-Path (Join-Path $projectDir 'appsettings.json')) { $workDir = $projectDir }
+}
+
 Write-Host "API: $ApiExe"
+Write-Host "Content root: $workDir"
 Write-Host ""
 
 $results = @()
@@ -62,6 +71,7 @@ for ($i = 1; $i -le $Runs; $i++) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $proc = Start-Process -FilePath $ApiExe `
         -ArgumentList @('--urls', "http://127.0.0.1:$Port", '--no-browser', '--desktop-ready-file', $ready) `
+        -WorkingDirectory $workDir `
         -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput $stdout `
         -RedirectStandardError $stderr

@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { ArrowRight, BookOpen, Clock3, Download, Feather, LoaderCircle, NotebookPen, Pencil, Pin, PinOff, Plus, Search, Sparkles, Trash2, X } from 'lucide-vue-next'
+import type { Component } from 'vue'
+import { ArrowRight, Bold, BookOpen, Clock3, Code2, Download, Eye, Feather, Heading2, Italic, Link2, List, ListOrdered, LoaderCircle, Minus, NotebookPen, Pencil, PenLine, Pin, PinOff, Plus, Quote, Search, Sparkles, Strikethrough, Table, Trash2, X } from 'lucide-vue-next'
 import type { NoteDraft, NoteItem, NoteSourceItem } from '../types'
 import type { Topic } from '../services/api'
+import { markdownToPlainText, renderMarkdown } from '../utils/markdown'
 
 const props = defineProps<{
   notes: NoteItem[]
@@ -73,8 +75,9 @@ const filteredNotes = computed(() => {
   const needle = props.query.trim().toLowerCase()
   return props.notes.filter((note) => {
     const sourceText = (note.sources ?? []).map(source => source.fileName).join(' ')
+    // 搜索比对纯文本：正文里的 ** / # / | 之类标记不该影响命中。
     const matchesQuery = !needle
-      || `${note.title} ${note.excerpt} ${note.content} ${note.category} ${note.tags.join(' ')} ${sourceText}`.toLowerCase().includes(needle)
+      || `${note.title} ${note.excerpt} ${markdownToPlainText(note.content)} ${note.category} ${note.tags.join(' ')} ${sourceText}`.toLowerCase().includes(needle)
     const matchesCategory = activeCategory.value === '全部笔记' || note.category === activeCategory.value
     const matchesTag = !activeTag.value || note.tags.includes(activeTag.value)
     return matchesQuery && matchesCategory && matchesTag
@@ -107,11 +110,13 @@ function openCreate() {
   draft.value = emptyDraft()
   editingSources.value = []
   tagInput.value = ''
+  editorMode.value = 'write'
   isEditorOpen.value = true
 }
 
 function openEdit(note: NoteItem) {
   editingId.value = note.id
+  editorMode.value = 'write'
   draft.value = {
     title: note.title,
     content: note.content,
@@ -250,6 +255,86 @@ function openAnchor(index: number) {
   emit('readSource', source.documentId, source.fileName)
 }
 
+// ---- 正文 Markdown 编辑（工具栏 + 预览）----
+/** 正文编辑区的两种视图：直接写 Markdown，或看渲染后的样子。 */
+const editorMode = ref<'write' | 'preview'>('write')
+
+/** 只有切到预览才渲染，避免长笔记在输入时逐键重排。 */
+const renderedPreview = computed(() => (editorMode.value === 'preview' ? renderMarkdown(draft.value.content) : ''))
+
+/** 取当前 textarea 的选区；没有 DOM 引用时退化成“在末尾插入”。 */
+function currentSelection() {
+  const value = draft.value.content
+  const element = contentInput.value
+  const start = element?.selectionStart ?? value.length
+  const end = element?.selectionEnd ?? start
+  return { value, element, start, end }
+}
+
+/**
+ * 用 Markdown 标记包裹选区；没有选区时插入占位文字并选中它，用户可以直接改写。
+ */
+function wrapSelection(before: string, after: string, placeholder: string) {
+  const { value, element, start, end } = currentSelection()
+  const selected = value.slice(start, end) || placeholder
+  draft.value.content = value.slice(0, start) + before + selected + after + value.slice(end)
+  void nextTick(() => {
+    element?.focus()
+    element?.setSelectionRange(start + before.length, start + before.length + selected.length)
+  })
+}
+
+/** 给选区覆盖的每一行加前缀（标题、列表、引用共用）。 */
+function prefixLines(prefix: string, placeholder: string) {
+  const { value, element, start, end } = currentSelection()
+  const lineStart = value.lastIndexOf('\n', Math.max(0, start - 1)) + 1
+  const nextBreak = value.indexOf('\n', end)
+  const lineEnd = end > start ? end : (nextBreak === -1 ? value.length : nextBreak)
+  const block = value.slice(lineStart, lineEnd) || placeholder
+  const updated = block.split('\n').map(line => prefix + line).join('\n')
+  draft.value.content = value.slice(0, lineStart) + updated + value.slice(lineEnd)
+  void nextTick(() => {
+    element?.focus()
+    element?.setSelectionRange(lineStart + prefix.length, lineStart + updated.length)
+  })
+}
+
+/** 插入独占一段的块内容（代码块、表格、分隔线），前后各留一个空行。 */
+function insertBlock(text: string) {
+  const { value, element, start, end } = currentSelection()
+  const prefix = start > 0 && !value.slice(0, start).endsWith('\n') ? '\n\n' : ''
+  const chunk = `${prefix}${text}\n\n`
+  draft.value.content = value.slice(0, start) + chunk + value.slice(end)
+  void nextTick(() => {
+    element?.focus()
+    const caret = start + chunk.length
+    element?.setSelectionRange(caret, caret)
+  })
+}
+
+interface ToolbarAction {
+  key: string
+  title: string
+  icon: Component
+  run: () => void
+}
+
+/** 正文工具栏：前半是行内包裹，后半是整行/整块插入。 */
+const toolbarActions: ToolbarAction[] = [
+  { key: 'bold', title: '粗体（**文本**）', icon: Bold, run: () => wrapSelection('**', '**', '粗体文字') },
+  { key: 'italic', title: '斜体（*文本*）', icon: Italic, run: () => wrapSelection('*', '*', '斜体文字') },
+  { key: 'strike', title: '删除线（~~文本~~）', icon: Strikethrough, run: () => wrapSelection('~~', '~~', '要划掉的文字') },
+  { key: 'code', title: '行内代码（`code`）', icon: Code2, run: () => wrapSelection('`', '`', 'code') },
+  { key: 'link', title: '链接（[文字](https://)）', icon: Link2, run: () => wrapSelection('[', '](https://)', '链接文字') },
+  { key: 'h2', title: '二级标题（## ）', icon: Heading2, run: () => prefixLines('## ', '小标题') },
+  { key: 'ul', title: '无序列表（- ）', icon: List, run: () => prefixLines('- ', '列表项') },
+  { key: 'ol', title: '有序列表（1. ）', icon: ListOrdered, run: () => prefixLines('1. ', '列表项') },
+  { key: 'quote', title: '引用（> ）', icon: Quote, run: () => prefixLines('> ', '引用内容') },
+  { key: 'codeblock', title: '代码块', icon: Code2, run: () => insertBlock('```\n\n```') },
+  { key: 'table', title: '表格', icon: Table, run: () => insertBlock('| 列一 | 列二 |\n| --- | --- |\n| 内容 | 内容 |') },
+  { key: 'hr', title: '分隔线', icon: Minus, run: () => insertBlock('---') },
+]
+
 function exportMarkdown() {
   const title = draft.value.title.trim() || '未命名笔记'
   const tags = parseTags(tagInput.value)
@@ -370,10 +455,39 @@ function exportMarkdown() {
           <input ref="titleInput" v-model="draft.title" maxlength="120" placeholder="这一篇你想记住什么？" />
         </label>
 
-        <label class="settings-field">
-          <span>正文</span>
-          <textarea ref="contentInput" v-model="draft.content" rows="10" maxlength="50000" placeholder="用自己的语言写下理解、疑问或连接…" />
-        </label>
+        <div class="settings-field note-body-field">
+          <div class="note-body-head">
+            <span>正文</span>
+            <div class="note-body-tabs">
+              <button type="button" class="note-body-tab" :class="{ active: editorMode === 'write' }" @click="editorMode = 'write'"><PenLine :size="12" /> 编辑</button>
+              <button type="button" class="note-body-tab" :class="{ active: editorMode === 'preview' }" @click="editorMode = 'preview'"><Eye :size="12" /> 预览</button>
+            </div>
+          </div>
+          <div v-show="editorMode === 'write'" class="note-toolbar" role="toolbar" aria-label="正文格式工具栏">
+            <button
+              v-for="action in toolbarActions"
+              :key="action.key"
+              type="button"
+              class="note-toolbar-button"
+              :title="action.title"
+              @click="action.run()"
+            >
+              <component :is="action.icon" :size="13" />
+            </button>
+          </div>
+          <textarea
+            v-show="editorMode === 'write'"
+            ref="contentInput"
+            v-model="draft.content"
+            rows="10"
+            maxlength="50000"
+            placeholder="支持 Markdown：标题、粗体、列表、表格、代码块… 工具栏按钮会插入对应语法"
+          />
+          <div v-show="editorMode === 'preview'" class="note-markdown">
+            <div v-if="draft.content.trim()" v-html="renderedPreview"></div>
+            <em v-else>还没有内容。切回「编辑」写点什么吧。</em>
+          </div>
+        </div>
 
         <section v-if="editingSources.length" class="note-anchor-panel">
           <div class="note-anchor-head">

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ArrowRight, ArrowUpRight, BookOpen, CalendarCheck, CalendarDays, Check, Clock3, CloudUpload, FileText, Flame, Globe, LoaderCircle, MoreHorizontal, Play, Search, Sparkles, X } from 'lucide-vue-next'
-import type { StudySummary } from '../services/api'
+import { ArrowRight, ArrowUpRight, BookOpen, CalendarCheck, CalendarDays, Check, Clock3, CloudUpload, FileText, Flame, Globe, LoaderCircle, MoreHorizontal, Play, RefreshCw, Search, Sparkles, X } from 'lucide-vue-next'
+import type { KnowledgeActivity, StudySummary } from '../services/api'
+import { getKnowledgeActivity } from '../services/api'
 import type { MaterialItem, NoteItem } from '../types'
 import { SUPPORTED_ACCEPT } from '../fileTypes'
 import CheckinCalendarModal from './CheckinCalendarModal.vue'
@@ -13,6 +14,8 @@ const props = defineProps<{
   study: StudySummary | null
   displayName: string
   dailyGoalMinutes: number
+  /** 活跃度统计按知识库口径；空字符串表示尚未选中知识库。 */
+  activeKnowledgeBaseId: string
 }>()
 const emit = defineEmits<{
   upload: [files: FileList | null]
@@ -89,6 +92,60 @@ function formatDate(date: Date) {
   const day = String(date.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
 }
+
+// ── 活跃度（近 30 天在学什么）────────────────────────────────────────────
+// 纯统计，不调模型：即使后端没有配置 LLM，这块也能出结果。
+// 请求带版本号，切知识库后迟到的旧响应直接丢弃，否则会显示上一个库的数据。
+const activityDays = 30
+const activity = ref<KnowledgeActivity | null>(null)
+const activityLoading = ref(false)
+const activityError = ref('')
+let activityRequestId = 0
+
+const activityTotalEvents = computed(() => {
+  const totals = activity.value?.totals
+  return totals ? totals.documents + totals.notes + totals.questions : 0
+})
+
+async function loadActivity() {
+  const knowledgeBaseId = props.activeKnowledgeBaseId
+  if (!knowledgeBaseId) {
+    activity.value = null
+    activityError.value = ''
+    return
+  }
+
+  const requestId = ++activityRequestId
+  activityLoading.value = true
+  activityError.value = ''
+  try {
+    const result = await getKnowledgeActivity(knowledgeBaseId, activityDays)
+    if (requestId === activityRequestId) activity.value = result
+  } catch (error) {
+    if (requestId !== activityRequestId) return
+    activity.value = null
+    activityError.value = error instanceof Error ? error.message : '活跃度统计失败'
+  } finally {
+    if (requestId === activityRequestId) activityLoading.value = false
+  }
+}
+
+watch(() => props.activeKnowledgeBaseId, () => { void loadActivity() }, { immediate: true })
+
+const trendLabels: Record<string, string> = { up: '↑ 升温', down: '↓ 降温', flat: '— 持平', new: '✦ 新关注' }
+
+function trendLabel(trend: string) {
+  return trendLabels[trend] ?? trend
+}
+
+/** 得分转条宽：下限 3% 保证「有一点活动」也看得见，不会变成一条零宽度的空行。 */
+function activityBarWidth(score: number) {
+  return `${Math.max(3, Math.round(score * 100))}%`
+}
+
+function activityShare(score: number) {
+  return `${Math.round(score * 100)}%`
+}
 </script>
 
 <template>
@@ -129,6 +186,64 @@ function formatDate(date: Date) {
         <span class="stat-study-link"><CalendarDays :size="11" /> 查看记录</span>
       </div>
     </article>
+  </section>
+
+  <!--
+    近 30 天在学什么：纯统计（提问 / 笔记 / 资料 / 打卡），不调模型。
+    「得分」的权重与口径由后端给出并展示在这里，用户才能判断结果可不可信。
+  -->
+  <section class="section-block activity-block">
+    <div class="section-heading">
+      <div>
+        <div class="section-kicker">LEARNING SIGNALS</div>
+        <h2>近 {{ activity?.windowDays ?? activityDays }} 天在学什么</h2>
+      </div>
+      <button class="text-button" :disabled="activityLoading || !activeKnowledgeBaseId" @click="loadActivity">
+        <LoaderCircle v-if="activityLoading" class="activity-spin" :size="14" />
+        <RefreshCw v-else :size="14" />
+        重新统计
+      </button>
+    </div>
+
+    <p v-if="!activeKnowledgeBaseId" class="activity-empty">先在左上角选择一个知识库。</p>
+    <p v-else-if="activityLoading && !activity" class="activity-empty">
+      <LoaderCircle class="activity-spin" :size="14" /> 正在统计近 {{ activityDays }} 天的活动…
+    </p>
+    <p v-else-if="activityError" class="activity-empty activity-error">{{ activityError }}</p>
+    <p v-else-if="activity && activityTotalEvents === 0" class="activity-empty">
+      近 {{ activityDays }} 天没有新的资料、笔记或提问。
+    </p>
+
+    <template v-else-if="activity">
+      <div class="activity-summary">
+        <div><strong>{{ activity.totals.questions }}</strong><span>次提问</span></div>
+        <div><strong>{{ activity.totals.notes }}</strong><span>篇笔记</span></div>
+        <div><strong>{{ activity.totals.documents }}</strong><span>份资料</span></div>
+        <div><strong>{{ activity.checkinMinutes }}</strong><span>分钟打卡</span></div>
+        <span class="activity-formula">得分 = 提问 ×3 + 笔记 ×2 + 资料 ×1</span>
+      </div>
+
+      <ul v-if="activity.topics.length" class="activity-topic-list">
+        <li v-for="topic in activity.topics" :key="topic.topicId">
+          <span class="activity-topic-name" :title="topic.name">{{ topic.name }}</span>
+          <span class="activity-topic-bar"><i :style="{ width: activityBarWidth(topic.score) }"></i></span>
+          <span class="activity-topic-share">{{ activityShare(topic.score) }}</span>
+          <span class="activity-topic-counts">{{ topic.counts.questions }} 问 · {{ topic.counts.notes }} 记 · {{ topic.counts.documents }} 存</span>
+          <span class="activity-trend" :class="`trend-${topic.trend}`">{{ trendLabel(topic.trend) }}</span>
+        </li>
+      </ul>
+      <p v-else class="activity-empty">这期间的活动都还没归入专题，建几个专题就能看到分布。</p>
+
+      <p
+        v-if="activity.untopiced.documents + activity.untopiced.notes + activity.untopiced.questions > 0"
+        class="activity-untopiced"
+      >
+        <span class="activity-untopiced-dot"></span>
+        未归类：{{ activity.untopiced.documents }} 份资料 · {{ activity.untopiced.notes }} 篇笔记 · {{ activity.untopiced.questions }} 次提问
+      </p>
+
+      <p v-for="hint in activity.hints" :key="hint" class="activity-hint">{{ hint }}</p>
+    </template>
   </section>
 
   <section class="upload-banner" @dragover.prevent @drop="onDrop">

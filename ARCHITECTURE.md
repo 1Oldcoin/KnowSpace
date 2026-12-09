@@ -57,6 +57,12 @@
 3. 通过 function calling 把带来源的检索结果与工具能力提供给聊天模型（`ToolCallingAgent`）。
 4. 返回回答与引用（资料名、页码/章节；视频资料包含时间戳）。证据不足时应明确告知，不应编造来源。
 
+流式输出走独立端点 `POST /api/knowledge-bases/{id}/sessions/{sid}/chat/stream`（`Chats/KnowledgeChatStreamingService` + `Models/ChatStreamingClient`），
+现有 `/chat` 契约不变。帧格式为 `{"type":"delta","text":…}` / `{"type":"done","answer":…}` / `{"type":"error","message":…}`；
+引用与检索诊断不进流，前端在 `done` 之后重新拉会话消息（与非流式同一份落库数据）。
+中止（`AbortController`）会取消上游模型请求且**不落库**，历史里不会留半句话；开启工具调用时走非流式
+`AskAsync`，只推一帧 `done`（function calling 没有可见的中间文本）。
+
 ### 当前已实现范围与限制
 
 - 知识库支持 TXT、MD、DOCX、PDF、HTML/HTM；图片通过所选聊天模型生成描述，视频通过 FFmpeg 抽取音轨并由 Whisper.net 在 API 进程内转写，**并抽关键画面生成描述**，两者统一按时间轴切片后入库检索（详见下一节）。
@@ -65,7 +71,7 @@
 - 图片能力要求所选模型支持视觉输入；视频处理需要随 API 部署的 FFmpeg 可执行文件。Whisper.net 使用 .NET NuGet 包和 CPU 原生运行时，不需要 Python/Whisper CLI；模型文件首次转写时自动下载并缓存，也可从设置页导入本地 ggml 模型（离线部署）。
 - Companion 解析通用 JSON/TXT/CSV，以及 QQ 消息管理器导出的文本（块头 + 块内多行）与行内时间戳的通用格式；不读取微信/QQ 私有或加密数据库。JSON 接受顶层数组或 `messages` / `records` 数组。
 - Companion 数据写入 PostgreSQL：人物档案、原始消息、画像、会话与消息；历史消息建立**独立向量索引**（`companion_message_vectors`），检索为「向量 + 词面」RRF 融合。向量模型不可用时自动退回纯词面。
-- 知识库支持多库创建与切换；专题按知识库隔离，资料可归入单一专题。笔记仍是前端示例数据。
+- 知识库支持多库创建与切换；专题按知识库隔离，资料可归入单一专题。笔记同样落在 PostgreSQL，支持 CRUD、置顶、按资料反查引用与导出。
 - 学习打卡与用户设置保存在 PostgreSQL；聊天模型设置可由前端修改并在进程内即时生效。
 
 ### 视频处理（时间轴对齐 + 视觉检索）
@@ -190,6 +196,17 @@ GET /api/study/checkins/range?from=2026-10-01&to=2026-10-31
 **到了触发线再做的**：时间分区、`pg_stat_statements` 基线、HNSW、归档库。
 **不建议提前做**：动态换表、跨库分片、为"未来可能上亿"给每张表加冗余字段。
 
+### 5.4 整机备份与恢复
+
+上节的"向量可重建"是备份口径的依据：备份包只需保证 **`pg_dump -Fc` 的整库转储 + 上传目录原文件**，向量表即使复原后重建也无损。
+
+- **包格式**：一个 zip，含 `manifest.json`（`format: zhijian-backup/1`、应用版本、PostgreSQL 大版本、创建时间、转储的 SHA-256 与字节数、上传文件数与总字节）、`database.dump`（custom 格式，`--no-owner --no-privileges`）、`uploads/…`。转储已是压缩格式，不再 deflate。
+- **端点**：`/api/backup/{status,export,inspect,restore}`。`export` 边生成边写响应体，不落中间整包；`inspect` 只读清单不落盘；`restore` 校验 SHA-256 后暂存并返回 `202`。
+- **数据路径**（相对数据根，即上传目录的上一级）：`.backup/<guid>/` 是导出临时目录，导出结束即删；`restore/pending/` 是待应用的恢复包；`restore/applied-<时间戳>/` 是应用成功后移走的归档位置。**这三个目录不进版本库，也不该被清理脚本无差别删除。**
+- **恢复时机**：只在启动时、且**建立连接池之前**应用（`BackupRestoreBootstrapper.ApplyIfPendingAsync`）。运行中覆盖业务表会让索引 Worker 与任务调度读到半状态，因此不做"在线恢复"。
+- **拒绝条件**（保持包原样，只打日志）：实例已有数据（`public` schema 有表或上传目录有非 `.staging` 文件）、备份的 PostgreSQL 大版本与当前不一致、找不到 `pg_restore`、清单无法解析（此时包被移到 `restore/invalid-*`）。
+- **能力边界**：外部数据库 / 容器部署没有随包的 `pg_dump`，`status` 会返回 `available:false` 并给出原因，此时用部署环境的 `pg_dump` 直接备份。OAuth 签名私钥在 `{数据根}/oauth/`，**不在备份包内**，换机后需要重新签发。
+
 ## 6. 后端中间件与服务
 
 建议按职责逐步启用以下 ASP.NET Core 组件：
@@ -208,6 +225,40 @@ GET /api/study/checkins/range?from=2026-10-01&to=2026-10-31
 | Logging / Correlation ID           | 记录任务和请求关联信息，避免记录密钥和完整敏感内容              | MVP         |
 
 中间件顺序应遵循 ASP.NET Core 约定：错误处理在前，随后路由与 CORS 等策略，最后映射端点。文件解析、向量化和总结属于后台任务/应用服务，不应作为 ASP.NET 中间件实现。
+
+## 6.1 持久化诊断：慢查询日志
+
+`Infrastructure/Persistence/SlowQueryLogging.cs` 通过 SqlSugar 的 AOP（`OnLogExecuting` /
+`OnLogExecuted`）测量每条语句的实际耗时，超过阈值打一条 `Warning`：
+
+```jsonc
+// appsettings.json
+"Database": {
+  "SlowQueryThresholdMs": 500,   // 0 或负数 = 关闭
+  "SlowQueryMaxSqlChars": 800    // 日志里 SQL 文本的截断长度
+}
+```
+
+- 日志内容是「耗时 + 压成单行的 SQL 文本」，**刻意不输出参数值**：业务参数里可能有知识库正文、
+  聊天内容和画像字段，写进日志等于把私人数据落盘。
+- 回调必须挂在每个 `SqlSugarClient` 上（`SqlSugarScope(ConnectionConfig, Action<SqlSugarClient>)`），
+  只在 Scope 上设一次在并发场景下会漏掉上下文。
+- 默认 500 ms 意味着正常请求不会产生噪音；现场排查时把阈值调小即可，不需要改代码。
+
+## 6.2 原生工具目录只在发布时复制
+
+`MyFirstMafAgent.Api/ExternalTools/`（便携 PostgreSQL、ffmpeg、ONNX 向量模型）合计约 460 MB。
+csproj 只声明了 `CopyToPublishDirectory`，**不再** `CopyToOutputDirectory`：
+
+- 每次构建、每个引用 API 的测试项目都会各复制一份，合计约 1.8 GB 的无用副本；这些文件在开发时
+  可以直接从内容根读到。
+- 解析路径统一为「内容根优先」：`PlatformRuntime.Resolve*` 以 `ContentRootPath` 为基准；
+  `LocalOnnxEmbeddingService` 对相对 `Embedding:ModelDirectory` 先按内容根找，找不到再回退
+  `AppContext.BaseDirectory`。发布产物里两者相同，行为不变。
+- Web SDK 会把 `**/*.json` 当 `Content` 带 `CopyToOutputDirectory`，所以模型目录的
+  `tokenizer.json` / `config.json` 需要一条 `Content Update ... CopyToOutputDirectory="Never"` 单独挡住。
+- 因此**直接运行 `bin/.../Zhijian.Api.exe` 时必须把工作目录切到项目目录**（那里才有 `appsettings.json`
+  与 `ExternalTools`）；`scripts/Measure-Startup.ps1` 已按此设置 `-WorkingDirectory`。
 
 ## 7. 后端目录与 API 组织
 
@@ -233,9 +284,11 @@ MyFirstMafAgent.Api/
 │  ├─ Settings/             # SettingsService（合并密钥、刷新运行时模型配置）
 │  ├─ Knowledge/            # KnowledgeSearchService、DocumentContentService（原文分页）
 │  ├─ Avatar/               # AvatarService（画像/经历/行为/关系）、AvatarSimulationService（轨迹推演）
+│  ├─ Backup/               # BackupFormat（manifest/pg_dump/uploads）、IBackupService 端口
 │  └─ Common/               # 统一的应用异常（NotFound/Conflict）
 ├─ Infrastructure/          # 基础设施层：SqlSugar 仓储、ONNX/Http 实现
 │  ├─ Persistence/          # SqlSugarNoteRepository / Topic / Study / 检索 / 原文 + 表映射
+│  ├─ Backup/               # BackupService（pg_dump + zip）、BackupRestoreBootstrapper（启动时应用）
 │  └─ Settings/             # 设置持久化、LlmSettingsProvider、RuntimeSettingsProvider
 ├─ Endpoints/               # 表现层：路由、请求契约、异常到 HTTP 的映射（ApiResults）
 ├─ Documents/ Chats/ Companions/ Agents/ Models/   # 迁移中的既有模块
@@ -251,7 +304,7 @@ MyFirstMafAgent.Api/
 
 ### 7.2 迁移状态
 
-`Notes`、`Topics`、`Study`、`Settings`、`Knowledge`（检索与原文阅读）、`Avatar`（分身）已按上述分层实现。`Documents`（上传/解析）、`Chats`（问答历史）、`Companions`（AI 伴侣）仍在使用原有 `Persistence` 命名空间，属于过渡态；它们与分层模块通过 `KnowledgeBaseStore`、`KnowledgeChatStore` 等既有类型协作，后续可沿同一模式迁移到 `Domain/Application/Infrastructure`，不影响现有接口行为。
+`Notes`、`Topics`、`Study`、`Settings`、`Knowledge`（检索与原文阅读）、`Avatar`（分身）、`Backup`（备份与恢复）已按上述分层实现。`Documents`（上传/解析）、`Chats`（问答历史）、`Companions`（AI 伴侣）仍在使用原有 `Persistence` 命名空间，属于过渡态；它们与分层模块通过 `KnowledgeBaseStore`、`KnowledgeChatStore` 等既有类型协作，后续可沿同一模式迁移到 `Domain/Application/Infrastructure`，不影响现有接口行为。
 
 ```text
 MyFirstMafAgent.Api/
@@ -358,7 +411,7 @@ PDF 和 DOCX 在 API 进程内提取文字；图片描述走当前选择的聊�
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Check-Architecture.ps1
 ```
 
-阶段 0 的性能与向量索引基线采集方法见 `docs/PHASE0-BASELINE.md`；在该基线完成前，不得以“加线程”“换向量库”作为性能结论。
+阶段 0 的性能与向量索引基线已采集完成（历史数据随 `docs/PHASE0-BASELINE.md` 于 2026-11 清理，结论保留）；该基线完成前定下的规矩不变：不得以“加线程”“换向量库”作为性能结论。
 
 ### 9.2 桌面宿主：Electron sidecar（阶段 2）
 
@@ -366,16 +419,37 @@ Electron.NET 现阶段不能作为基线：`ElectronNET.Core` 最新为 `0.6.0`�
 
 | 组件 | 位置 | 说明 |
 | --- | --- | --- |
-| Electron 主进程 | `desktop-electron/main.js` | 单实例锁、专属端口（默认 5056，占用时回退随机）、一次性令牌、子进程生命周期、**15 秒存活看护与自动重连**、外链拦截、菜单与退出 |
+| Electron 主进程 | `desktop-electron/main.js` | 单实例锁、专属端口（默认 5056，占用时回退随机）、一次性令牌、子进程生命周期、**15 秒存活看护与自动重连**、外链拦截、菜单与退出、**托盘常驻与待办提醒投递** |
 | Preload | `desktop-electron/preload.js` | 白名单：`desktopHost.platform`、`desktopHost.openExternal`；**不**下发令牌 |
 | 本机鉴权 | `Hosting/DesktopSecurity.cs` | `X-Api-Token` 仅覆盖 `/api`；固定时间比较；未配置令牌时整体禁用。`/mcp` 走独立的客户端密钥体系（见 §9.10.3） |
 | 启动契约 | `Hosting/DesktopHostArguments.cs` | `--desktop-ready-file`、`--desktop-data-root`；ready 文件只含 `url`/`pid`，不含令牌 |
 | 控制面 | `Endpoints/DesktopEndpoints.cs` | `GET /api/desktop/info`、`POST /api/desktop/shutdown`（仅桌面模式注册） |
 | 渲染安全 | `ApiHost` + `DESKTOP_STRICT_CSP=1` | 严格 CSP 响应头；`contextIsolation`/`sandbox` 开启、`nodeIntegration` 关闭 |
 
-启动顺序：API（`http://127.0.0.1:0`，便携库由 API 在自己的启动流程里拉起）→ 轮询 ready 文件 → 轮询 `/api/health` → 创建窗口。退出顺序：`POST /api/desktop/shutdown` → 等待 API 退出（≤20s）→ 强制结束；`ApplicationStopping` 只停止本次启动的便携库实例，外部 PostgreSQL 不受影响。
+启动顺序：API（专属端口默认 5056，被占用时回退随机端口；便携库由 API 在自己的启动流程里拉起）→ 轮询 ready 文件 → 轮询 `/api/health` → 创建窗口。退出顺序：`POST /api/desktop/shutdown` → 等待 API 退出（≤20s）→ 强制结束；`ApplicationStopping` 只停止本次启动的便携库实例，外部 PostgreSQL 不受影响。
 
-令牌不入 URL、日志、ready 文件或渲染进程；主进程用 `webRequest.onBeforeSendHeaders` 注入请求头，因此前端 `api.ts` 无需改动。
+令牌不入 URL、日志、ready 文件或渲染进程；主进程用 `webRequest.onBeforeSendHeaders` 注入请求头，因此前端 `services/api/http.ts` 里的请求层无需改动。
+
+**关窗口不再退出进程（用户可感知的语义变更）**：点 × 默认只 `hide()` 到托盘，否则「关窗后到点还能提醒」不成立。改回原语义的开关是设置页「关闭窗口时最小化到托盘」（`desktop-prefs.json` 的 `closeToTray`，默认开）；托盘建不起来时该开关自动失效（不拦 `close`），避免留下一个用户既看不见也关不掉的进程。真正退出只能走托盘菜单「退出」或系统关机。
+
+**待办提醒的投递链路在壳里，不在渲染进程**：窗口隐藏到托盘后渲染进程虽然还在，但设计上不允许它拿令牌，所以提醒只能由主进程发：
+
+```
+TodoReminderScheduler（服务端，睡到 next_remind_at）
+   └─ CAS 推进成功 → TodoReminderStream.Publish
+        └─ GET /api/todos/events（SSE，主进程 fetch 订阅）
+             └─ Notification（AUMID = appId）→ 失败则 tray.displayBalloon → 再失败只记日志
+```
+
+壳启动与每次重连前都会先调 `GET /api/todos/due` 补发：睡眠/关机期间错过的提醒靠它找回，不依赖服务端重放。`--background` 启动（计划任务拉起）只建托盘、不建窗口、不启用自动更新，且不弹任何错误框。
+
+**系统计划任务只一条，名为 `Zhijian-TodoNext`**（`desktop-electron/todoTasks.js`）：由 `GET /api/todos/next-wake` 给出下一条提醒，写入 UTF-16 XML 后 `schtasks /Create /XML /F` 覆盖注册；无待办时删除。用 XML 而非 `/ST + /SD`，是因为后者日期格式随系统区域变化，中文/日文机器上会解析失败。`StartBoundary` 必须是**本地时间、无时区**，写成 UTC 会让东八区晚 8 小时才响。`LogonType=InteractiveToken` + `RunLevel=LeastPrivilege` 保证全程不弹 UAC；`WakeToRun=false` 不唤醒睡眠中的机器。注册失败（企业策略禁用）只记日志并降级为「仅在应用运行时提醒」，不阻断任何其它功能。卸载时 `installer.nsh` 会删掉这条任务。
+
+**同一套待办能力对外有两个写入面，语义必须一致**：REST（界面用）与 MCP（外部 Agent 用，`Mcp/TodoMcpTools.cs` 的 `todo_list` / `todo_create` / `todo_update` / `todo_snooze`）。两者都走 `Application/Todos/TodoService`，因此校验、`next_remind_at` 计算、变更信号只有一份实现。MCP 那一侧多两件事：`todo_update` 是**部分更新**（没传的字段保持原值，显式清空传 `"-"`），以及用户输入类错误回 `{"error":"…"}` 而不是抛异常——外部 Agent 要能把原因转述给用户。能力用独立的 `todo:read` / `todo:write`，不复用 `knowledge:*`：一张日程表能拼出一个人在哪上班、什么时候看病，比资料更能画出他在干什么。
+
+**AI 建待办是两步，不是一步**：`POST /api/todos/parse` 只调模型出草稿、**永不写库**；用户确认（可逐条改）后 `POST /api/todos/batch` 才落库。拆开的理由很实际：模型会漏行、算错时间、把一门课拆成两行，直接落库之后用户只能一条条删。`batch` 以 `todo_batches` 表的主键做幂等（先抢批次号再插行），并发重放会阻塞到对方提交后读回同一批 ID，不需要应用层加锁。
+
+**`POST /api/todos/plan` 走同一条路**：它只是把「事实来源」从用户那句话换成学习画像（§9.17），产出同样是草稿、同样由用户确认后经 `/batch` 落库，因此幂等语义与自然语言建待办完全一致。模型在这里是**排期器而不是选题人**：提示词明确禁止排画像里没出现的主题；画像为空时直接 409，宁可不排也不凭空编一份计划。
 
 **渲染进程不能用 `window.prompt` / `window.confirm`**：Electron 的 `window_setup.cc` 直接让 `prompt()` 抛错（`prompt() is and will not be supported`），异常发生在业务 `try/catch` 之外，表现为"点了没反应"——新建专题、重命名专题、新建知识库、重命名对话、分身纠错都栽在这上面。`confirm()` 虽有实现，但它是同步的原生弹窗，样式与产品脱节，也无法区分危险操作。因此前端统一走 `src/services/dialog.ts` 的 `promptText()` / `confirmAction()`（Promise 化），由 `src/components/AppDialogHost.vue` 在 `App.vue` 根部渲染应用内对话框；新增交互时**不要再引入任何原生 `prompt/confirm/alert`**。
 
@@ -543,6 +617,8 @@ Embedding 使用 `Microsoft.ML.OnnxRuntime` 和 `Microsoft.ML.Tokenizers` NuGet 
 
 **每个槽位必须独立 ExecutionContext**：槽位通过 `Application/BackgroundLoop.RunIsolatedAsync` 启动。SqlSugar 把 `SqlSugarClient`/连接缓存在 `AsyncLocal` 里，而 hostsed service 与请求处理共享同一个 ExecutionContext——不隔离就会在并发时抛 `A command is already in progress`。这是阶段 0 起就存在的硬约束，任务系统只是把它从"一个循环"扩到"N 个循环"。
 
+**处理器内部也不要并发查库**：同一个执行上下文里新起的并发任务会**共用同一条** SqlSugar 连接。资料解析曾因此出过问题——处理器每 1.2 秒轮询一次资料表取进度，而解析链路此时正在 `PublishChunksAsync` 里开事务写切片，两条命令挤在一条连接上，最终表现为任务侧一个与业务无关的内部异常，而资料被留在 `Processing`（后续重试全部读到"处理中，无需重复解析"）。现在的做法是解析方通过 `DocumentProgressReporter` 主动上报进度，处理器在解析期间不查库；同时任何逃出处理器的异常都会先把资料从 `Processing` 释放（还有重试退 `Queued`，否则落 `Failed`）。
+
 **领取用乐观 CAS 而不是 `SKIP LOCKED`**：项目约定业务 SQL 只写在 `PgVectorSql.cs`（向量相关），其余一律用 SqlSugar 表达式，所以领取动作是"先按优先级取一批候选，再逐条 `UPDATE jobs SET status='Running', worker_id=?, lease_until=? WHERE id=? AND status='Queued'`"。抢到（影响行数=1）才算领取成功，抢不到换下一条。多进程并存时同样不会重复执行。
 
 **租约 + 心跳 + 僵尸回收**：领取时写入 `lease_until = now + LeaseSeconds`，执行期间续租（处理器上报进度时会顺带续租，所以长文档不需要额外心跳）。进程被杀后没人续租，租约到期即被 `RecoverStaleAsync` 放回队列——这就是"崩溃不丢任务"的实现方式，重启后任务自动重跑，不需要人工干预。心跳间隔取 `clamp(LeaseSeconds/3, 1s, 5s)`：上限 5 秒是刻意的，因为**取消请求是靠心跳读回来的**，如果按租约/3 算，默认 120 秒租约要等 40 秒才响应取消。
@@ -618,6 +694,8 @@ Embedding 使用 `Microsoft.ML.OnnxRuntime` 和 `Microsoft.ML.Tokenizers` NuGet 
 **打包只做一件事：把已发布的 API 原样塞进安装包**。`electron-builder.yml` 里 `files` 只含 `main.js`/`preload.js`/`package.json`，后端通过 `extraResources` 从 `../publish/desktop` 映射到 `resources\api`——**不能打进 asar**，asar 内的 exe 无法作为子进程启动。`main.js` 本来就按 `process.resourcesPath/api` 找 exe，所以代码零改动。产物 `Zhijian-<version>-setup.exe` 约 310 MB，大头是自包含 .NET 运行时与便携 PostgreSQL 目录（`bin`/`lib`/`share` 三块必须整树带上，只拷 exe 会 `0xC0000135` 找不到 DLL）；NSIS 再用 LZMA 压到同一体积量级，因此首次安装需要十几秒。
 
 **卸载钩子曾经是"有实现、没调用方"的死代码**。`PortablePostgresHost.TryStopForUninstall` 从 Velopack 时代就存在，删工程时唯一的调用点（`OnBeforeUninstallFastCallback`）一起没了，于是变成"文档说要接、代码没人调"。本阶段的接法刻意做得极薄：给 API 加一个一次性参数 `--stop-portable-postgres`，在 `Program.cs` **构建 Host 之前**处理（只调 `TryStopForUninstall(AppContext.BaseDirectory)` 然后 `return 0`），NSIS 的 `customUnInstall` 用 `nsExec::ExecToLog` 调它。这样安装器不需要知道便携库的数据目录/端口/连接串，**这些全部仍由 appsettings 决定**，避免两处配置漂移；用 `nsExec` 而不是 `ExecWait`，是为了卸载向导里不闪控制台窗口。
+
+**安装包不得包含运行时数据**。`Publish-Portable.ps1` 默认保留输出目录里的 `App_Data`（控制台/服务器重新发布时不丢 uploads 与已装插件），但对桌面目标不成立：数据根由 main.js 传 `--desktop-data-root` 指向 `%LOCALAPPDATA%\MyFirstMafAgentData`，`resources\api\App_Data` 永不被读取。因此打包前由 `scripts/Clear-BundledRuntimeData.ps1` 清掉 `pgdata`/`pglogs`/`uploads`/`oauth`/`plugins` 等运行期目录，`electron-builder.yml` 的 `extraResources.filter` 再排除一层 `App_Data/**`。2026-11-29 曾因此把 `publish\desktop` 的 52 MB 开发库打进安装包（内容为空库，但属于不该分发的东西）；修复后安装包里已无 `App_Data`。
 
 **顺序很重要**：`customUnInstall` 在 electron-builder 的 `un.install` 段里排在"删除已安装文件"之前（`uninstaller.nsh` 的 `!insertmacro customUnInstall` 紧跟 `setLinkVars`）。electron-updater 的升级也是先静默跑旧版卸载器，所以升级路径自动覆盖。实测：强杀 API 与 Electron 留下 10 个 `postgres.exe`，静默卸载后归零、安装目录删干净、`%LOCALAPPDATA%\MyFirstMafAgentData` 完好。
 
@@ -804,7 +882,7 @@ Embedding 使用 `Microsoft.ML.OnnxRuntime` 和 `Microsoft.ML.Tokenizers` NuGet 
 
 ### 9.14 容器化验收后修掉的两处缺陷
 
-外部同事在真实 Docker 环境跑通全链路（记录见 `docs/archive/DOCKER-VERIFICATION-2026-10-27.md`）后，暴露出两个**不会导致启动失败、只会静默降级**的问题。它们的共同教训是：日志里出现的错误信息如果指不出"该改哪个配置项"，就等于没提供信息。
+外部同事在真实 Docker 环境跑通全链路（2026-10-27 的验收记录已随 `docs/archive/` 于 2026-11 清理）后，暴露出两个**不会导致启动失败、只会静默降级**的问题。它们的共同教训是：日志里出现的错误信息如果指不出"该改哪个配置项"，就等于没提供信息。
 
 | 缺陷 | 表象 | 根因 | 修法 |
 | --- | --- | --- | --- |
@@ -822,6 +900,120 @@ Embedding 使用 `Microsoft.ML.OnnxRuntime` 和 `Microsoft.ML.Tokenizers` NuGet 
 | `App_Data` 的版本跟踪 | `pgdata`（1554 个文件）+ `uploads` 一并提交，约 75 MB | 移出版本库（`**/App_Data/pgdata/`、`**/App_Data/uploads/`）。首次启动自动 `initdb` + 全量建表；跑一次开发环境不再产生上百个二进制 diff |
 
 > 历史里那 75 MB 的 blob 不会被"从 HEAD 删除"消掉。真要压缩仓库体积需要 `git filter-repo` 重写历史——代价是所有人重新 clone、所有 tag 失效，目前不值得做。
+
+### 9.15 活跃度统计：先有可信的计数，再谈画像（N1）
+
+用户要的是"最近在学什么"和"按我的情况生成学习计划"。这两件事的顺序不能颠倒：没有可验证的计数，模型给出的计划就是幻觉。
+
+**接口**：`GET /api/knowledge-bases/{id}/activity?days=30` → `KnowledgeActivityReport`。纯统计、不调模型，没配 LLM 也能用；`days` 越界直接 400 而不是悄悄夹紧（拿到 365 天的数据却以为是 400 天的，比报错更难发现）。
+
+**四类信号与三张表的关系**：
+
+| 信号 | 来源 | 归属专题的方式 |
+| --- | --- | --- |
+| 提问 | `knowledge_chat_messages`（用户消息） | 取**同会话紧随其后**的助手消息（`id > um.id` 的 LATERAL 子查询）的 `citations`，按被引用资料的专题投票 |
+| 笔记 | `kb_notes` | 自身 `topic_id`；为空时回退到 `source_document_ids` 里第一个能解析出专题的资料 |
+| 资料 | `kb_documents` | 自身 `topic_id`；`Failed` 状态不计（从没变成知识） |
+| 打卡 | `study_checkins` | **无法归属**：该表既没有知识库也没有专题维度，只作为全库口径展示 |
+
+**三个刻意的设计决定**：
+
+1. **权重 3 / 2 / 1（提问 / 笔记 / 资料）**。上传不需要任何意愿，一次搬 200 份资料会被等权公式读成"狂热喜欢这个主题"；提问和笔记才是真的花过时间。公式原样展示在界面上，让用户能判断结果可不可信——做成黑盒，用户第一次发现它猜错就会永久关掉这个功能。
+2. **分母包含未归类**。只用已归类活动当分母，各专题占比之和会超过 100%，而且会让"没建专题"看起来像"没有活动"。
+3. **样本太小时不下趋势结论**。两个窗口的加权量都 < 3 时固定返回 `flat`：「2 份资料变 3 份」不是上升 50%。
+
+**分层**：规则在 `Domain/Knowledge/ActivityAggregator.cs`（窗口切分、打分、趋势、序列、提示）与 `ActivityAttribution.cs`（归属），查询在 `Infrastructure/Persistence/SqlSugarActivityStore.cs`，编排在 `Application/Knowledge/KnowledgeActivityService.cs`。归属规则之所以不留在持久化层，是因为它一旦写进 store 就只能"连上真库跑一遍"才能验证，而它恰好是最容易算错又最难察觉的部分。
+
+**两个实现细节**（都是踩过的坑）：查询侧时间一律 `EXTRACT(EPOCH …) * 1000` 转 `bigint`，在 C# 里用 `DateTimeOffset.FromUnixTimeMilliseconds` 还原——本项目在 `date` / `time` / 可空 `DateTimeOffset` 的 Npgsql 映射上已经栽过多次，不赌驱动的类型推断；打卡日期用字符串参数 + `CAST(@fromDate AS date)`，沿用既有写法。另外 `ActivityCounts.Weighted` / `IsEmpty` 写成**方法而不是属性**：属性会被序列化进 API 响应，让每个计数对象多两无用的字段。
+
+**没做的**：画像表与夜间重算（N3）、AI 学习计划（N4）见 `docs/ROADMAP.md` D-9。
+
+### 9.16 知识图谱（N2）：把"已有的关系"画出来，而不是再猜一遍
+
+**接口**：`GET /api/knowledge-bases/{id}/graph?maxNodes=&threshold=&maxNeighbors=` → `KnowledgeGraph`。三个参数全部有区间校验，越界直接 400：静默夹紧会让前端滑块显示 0.95 而实际按 0.72 画图。
+
+**先说清楚它不是什么**：这套东西**不是 GraphRAG**，也不参与任何召回。检索链路（`KnowledgeSearchService` / `HybridRetrieval` / Active Index 路由）一行都没有改。图谱的价值是让人看见重复、孤岛与缺口；把它当成提升问答准确率的方案是预期错配。
+
+**三类边，来源必须可分辨**：
+
+| 边 | 来源 | 语义 |
+| --- | --- | --- |
+| `topic` | 用户建的专题归属（资料 / 笔记的 `topic_id`） | 人明确说过 |
+| `citation` | 笔记的 `source_document_ids` | 人明确说过（"这篇笔记读了这几份资料"） |
+| `similar` | **算出来的**：资料重心向量的余弦相似度 | 算法猜的，可能错 |
+| `mention` | **算出来的**：实体出现在某份资料里（N5，§9.18） | 模型抽的，可能错 |
+| `cooccur` | **算出来的**：两个实体常出现在同一批资料里（N5） | **不代表因果关系** |
+
+这个区分在界面上是硬性的：图例分开、线型分开（实线 / 虚线 / 点线）、可以一键隐藏相似边与概念节点。混在一起展示，用户会把算法猜测当成自己建立的结构。`mention` / `cooccur` 只在本库存在实体时出现，且可以整层关掉。
+
+**构建规则**（`Domain/Knowledge/GraphBuilder.cs`，纯计算、不碰库、时区无关）：
+
+- 节点上限默认 250。预算分配：专题先占（≤ 1/4），笔记次之，资料最后。
+- **被笔记引用的资料优先保留**。把被引用的资料裁掉，那条引用边就会凭空消失，用户会以为"我刚建的引用没了"。
+- 相似边用**资料重心**（`avg(embedding)` 聚合全部切片）+ 余弦 + 贪心 top-3，阈值默认 0.72。不设邻居上限的结果是一张毛线球，等于没有信息。
+- **先建完所有节点，再统一算边**。早先版本把笔记插在归属边循环之后，所有笔记都丢了「属于哪个专题」那条线——不报错、不告警，只是图上少一批线，所以顺序写死并被 `KnowledgeGraphTests` 覆盖。
+- **悬空边必须丢弃**：cytoscape 遇到端点不存在的边会静默丢掉整批 `elements`，现象是"整张图空白"且控制台毫无提示。
+
+**降级与自陈**：`avg(vector)` 需要 pgvector ≥ 0.7（随包 0.8.7）。该查询失败时 `SqlSugarKnowledgeGraphStore.LoadCentroidsAsync` 吞掉异常返回空集合，于是**只是没有相似边**，节点和其余边照常渲染，并且 `hints` 里会说明没有可用索引/没有超阈值的配对。截断、无索引、超阈值无邻居、孤岛笔记、空壳专题全部落成 `hints` 文案——用户看到的每一处"少了东西"都必须自己说出来。
+
+**前端**（`components/GraphView.vue`，`cytoscape` + `cytoscape-fcose`）：主题色与既有设计系统一致，节点大小映射 `weight`，点击节点做一跳高亮 + 右侧详情，相似阈值滑块改一次重取一次。`cytoscape-fcose` 不带类型声明，仓库里用 `src/cytoscape-fcose.d.ts` 声明为 `cytoscape.Ext`。**渲染必须 `await nextTick()`**：画布容器在 `v-if="graph"` 内部，赋值后同步调用 `render()` 时 ref 还是 `null`，会静默返回且之后再没有任何时机重画——这个 bug 没有报错，只有一张永远空白的画布。
+
+**明确不做 GraphRAG**：图谱不会提升问答准确率，它的价值是让人看见重复、孤岛与缺口；把图谱当成检索准确性方案是预期错配。
+
+### 9.17 学习画像（N3）：先把事实固化下来，再让模型说话
+
+**接口**：`GET /api/knowledge-bases/{id}/profile?days=&rebuild=` 与 `GET .../profile/snapshots?limit=`。画像**不含任何模型输出**——它只是活跃度报告（§9.15）的结构化提炼。这条边界是硬性的：让画像里掺进 LLM 的判断，"AI 说我在学 C#"就再也回溯不到具体几条记录，而用户第一次发现它猜错就会永久关掉这个功能。建议属于 N4。
+
+**两个正交字段，不是一个大枚举**：`Focus` 只表达结构角色（`main` / `steady` / `dormant`），升降由 `Trend`（`up` / `down` / `flat` / `new`）单独表达。合成一个枚举时"既是主攻又在升温"必然丢一半信息——这一版最初就是合在一起的，测试立刻打出来了。
+
+**"休眠优先于主攻"**：判定顺序是先看"这个窗口完全没动"（`dormant`），再看"是不是主攻"（排行第一且占比 ≥ 25%）。反过来会把一个曾是主攻、现在已经停掉的专题标成主攻，学习计划就会继续往一个已经不学的东西上加时间。
+
+**快照口径**：`learning_profiles` 表按「知识库 + 本地日期」唯一，主体存 JSON 文本（字段还会随 N4 演进，拆列会让每次改结构都要动 DDL；需要检索的只有两列，它们保持独立）。日期存 `text`（`yyyy-MM-dd`）而不是 `date`，沿用既有做法。**浏览不写库**：`GET /profile` 在没有快照或窗口不匹配时现算但不落库，只有 `?rebuild=true` 才写——否则用户在总览页刷新几次就能把当天快照覆盖成不同时间点，趋势会变得不可解释。
+
+**夜间重算**：`profile.rebuild` 任务由 `ProfileRebuildJobFeeder` 在本地 03:00 之后按 `profile.rebuild:{本地日期}` 幂等入队，一个任务重建所有知识库（知识库数量是个位数，每库一个任务只会把任务中心刷满同类任务）。重建结束时顺手清理 400 天前的快照：这张表只增不减的话迟早没人敢删。重试耗尽后任务停在 `Failed`，当天不会自动重投（幂等键已占位），手动入口是任务中心的「重跑」。
+
+**两个实现细节**（都踩过）：
+
+- 过期清理不能用 `Where(row => string.Compare(row.ProfileDate, x) < 0)`：SqlSugar 的表达式翻译不支持 `string.Compare`，会在**夜间任务跑到最后一步**才抛 `SqlSugarException`，前面重建好的快照全部白做。改成参数化 SQL。
+- `timestamptz` 一律写 `.ToUniversalTime()`（见 §9.15 的同类记录）；本地日期由 `TimeZoneInfo.ConvertTime` 算，按 UTC 分天会让东八区用户在早 8 点前算到前一天。
+
+### 9.18 概念实体（N5）：模型先提出，人再纠错
+
+**接口**（6 个路由，列表与入队挂在知识库下，其余按实体 ID）：
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `GET /api/knowledge-bases/{id}/entities?includeInactive=` | 列实体（默认只返回 `active`） |
+| `POST /api/knowledge-bases/{id}/entities/extract?force=` | 按资料排抽取任务，返回 `{queued, skipped, total}` |
+| `POST /api/entities/{id}/rename` | 改名，旧名字自动降级为别名 |
+| `POST /api/entities/{id}/aliases` | 追加别名 |
+| `POST /api/entities/{id}/merge` | 把 `sourceId` 并进路由里的那个 |
+| `POST /api/entities/{id}/blocked` | 屏蔽 / 取消屏蔽 |
+
+**删除 = 屏蔽，不硬删除**。用户删实体几乎总是因为它是个噪音词（"我们"、"的"）。硬删会让下一次抽取把它重新抽出来——"删了又回来了"是这一类功能最容易被关掉的原因。所以行还在、名字仍然占着唯一键，聚合阶段直接跳过并计入 `skippedBlocked`。
+
+**名字归属是纯逻辑，放在领域层**：`EntityDirectory`（`Domain/Knowledge/EntityDirectory.cs`）把"这批实体 + 别名 + 合并链 + 屏蔽"编译成一张查表，`Resolve(name)` 返回 `Existing` / `New` / `Blocked`。放在领域层才能被穷举测试，而不是只能连真库试一次。
+
+**必须跟随合并链**：A 并进 B、B 又并进 C 之后，名字表里仍留着 A→B、B→C 两条路标。只走一跳会把 A 重新挂到已是 `merged` 的 B 上，于是出现谁也认不出的"幽灵实体"。成环或超过 8 跳（`MaxMergeDepth`）时拒绝跟随——那是数据损坏，宁可当作 `Blocked` 也不静默猜测。
+
+**模型只提供名字，所有数字重算**（`EntityMentionAggregator`）：
+
+- 提及次数按**不同切片**计数，不按词频：同一段里刷 20 次同一个词不代表更重要，只有跨切片出现才是这条资料的主线。
+- 共现是**资料级**余弦 `共享资料数 / sqrt(|A| × |B|)`，在 SQL 里用自连接聚合（`a.entity_id < b.entity_id`，上限 4000 对），不把提及行拉进内存。分母用水全库 `DocumentCount`，所以同一个概念在不同缩放下强弱一致。
+- 每个实体最多 3 条共现边。不设上限就是一张毛线球，和 N2 的相似边同一个道理。
+- 截断、被屏蔽、被裁剪都要计数并写进结果的 `skipped*` 字段，不能静默丢。
+
+**解析模型输出必须宽容**（`EntityExtractionParser`）：真实模型会输出带 Markdown 围栏、裸数组、`{"entities":[…]}`、`Name` 大写键、别名给成逗号串——这几种都不能让整次抽取失败，只该让那一条被丢掉。反之，名字太短（单字）、纯数字、没有字母或汉字的一律丢弃。
+
+**抽取任务（`entity.extract`）**：按 `entity.extract:{documentId}:{contentVersion}` 幂等，每 6 个切片调一次模型，写入是**先删后插**（同一份资料重抽必须得到同一结果，而不是越抽越多）。模型不可用或输出不可解析时抛 `InvalidOperationException` 并标为**不可重试**——重试三次只是把同一笔额度浪费三次，真正的入口是设置页。
+
+**构图预算**：实体 ≤ `MaxNodes / 6`（画布的 1/6），且只画"出现在图上这批资料里"的实体，否则会得到一堆悬空节点。实体为空时预算为 0，所以既有的 N2 图不会因为 N5 而变小（`KnowledgeGraphTests` 鲉住了这一点）。
+
+**提示必须自我解释，而且不能被挤掉**：`hints` 总数限 `MaxHints = 5`，且「共现不代表因果」这句排在孤岛笔记 / 空壳专题之前——读图口径的说明不能被低价值提示挤掉。这条顺序是有测试的。
+
+**前端**（`components/GraphView.vue`）："显示概念"默认**关**（"我有哪些资料"是主线），概念节点画成虚线菱形并在图例里单独标出，类型标签单独配色；右上角「抽取概念」排队并提示"排了几份"（不是"抽了几个"）；下方「概念纠错」面板提供改名 / 合并（选目标 + 确认框）/ 屏蔽（确认框，`danger` 语气）。指错后同时刷新列表与图谱——只刷一个会让两处对不上。对话框统一走 `services/dialog.ts`，不用 `window.prompt`（Electron 直接不支持）。
+
+**与 N3/N4 的关系**：实体层**不参与画像与学习计划**。把模型抽出的概念併入画像，"AI 说我在学 C#"就再也回溯不到具体计数（见 §9.17 的同一条底线）。
 
 ## 10. Function Calling 与 MCP
 

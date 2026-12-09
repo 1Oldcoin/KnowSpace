@@ -31,6 +31,7 @@ public static class DocumentsChatsModule
         services.AddScoped<ChatHistoryService>();
 
         services.AddScoped<KnowledgeChatService>();
+        services.AddScoped<KnowledgeChatStreamingService>();
         services.AddScoped<CompanionService>();
         services.AddScoped<NoteService>();
         services.AddScoped<TopicService>();

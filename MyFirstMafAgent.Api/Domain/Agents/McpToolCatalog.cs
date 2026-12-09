@@ -32,6 +32,15 @@ public static class AgentClientCapabilities
     /// </summary>
     public const string ChatRead = "chat:read";
 
+    /// <summary>
+    /// 读取待办。同样与 <c>knowledge:read</c> 分开：
+    /// 待办暴露的是作息、看病、开会时间，比资料更能拼出一个人在干什么。
+    /// </summary>
+    public const string TodoRead = "todo:read";
+
+    /// <summary>新建 / 修改 / 延后待办。写自己日程的权限，不应随读权限一起发出去。</summary>
+    public const string TodoWrite = "todo:write";
+
     /// <summary>可以被授予的全部能力（UI 与校验都以此为准）。</summary>
     public static readonly IReadOnlyList<string> AllKnown =
     [
@@ -43,7 +52,9 @@ public static class AgentClientCapabilities
         FilesWrite,
         AvatarRead,
         AvatarWrite,
-        ChatRead
+        ChatRead,
+        TodoRead,
+        TodoWrite
     ];
 
     /// <summary>默认能力：只读知识库。新建客户端的最小可用权限。</summary>
@@ -123,7 +134,13 @@ public static class McpToolCatalog
 
         // 聊天历史回读（只读，独立能力）
         new("list_chat_sessions", AgentClientCapabilities.ChatRead, IsWrite: false, UsesKnowledgeBase: false),
-        new("chat_search_history", AgentClientCapabilities.ChatRead, IsWrite: false, UsesKnowledgeBase: false)
+        new("chat_search_history", AgentClientCapabilities.ChatRead, IsWrite: false, UsesKnowledgeBase: false),
+
+        // 待办（全局日程，与知识库无关）
+        new("todo_list", AgentClientCapabilities.TodoRead, IsWrite: false, UsesKnowledgeBase: false),
+        new("todo_create", AgentClientCapabilities.TodoWrite, IsWrite: true, UsesKnowledgeBase: false),
+        new("todo_update", AgentClientCapabilities.TodoWrite, IsWrite: true, UsesKnowledgeBase: false),
+        new("todo_snooze", AgentClientCapabilities.TodoWrite, IsWrite: true, UsesKnowledgeBase: false)
     ];
 
     private static readonly Dictionary<string, McpToolDescriptor> Index =

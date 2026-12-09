@@ -3,15 +3,19 @@ using MyFirstMafAgent.Api.Domain.Chats;
 using MyFirstMafAgent.Api.Domain.Knowledge;
 using MyFirstMafAgent.Api.Domain.Notes;
 using MyFirstMafAgent.Api.Domain.Study;
+using MyFirstMafAgent.Api.Domain.Todos;
 using MyFirstMafAgent.Api.Domain.Topics;
+using Microsoft.Extensions.Options;
 using MyFirstMafAgent.Api.Application;
 using MyFirstMafAgent.Api.Application.Agents;
 using MyFirstMafAgent.Api.Application.Health;
 using MyFirstMafAgent.Api.Application.Jobs;
 using MyFirstMafAgent.Api.Application.Plugins;
 using MyFirstMafAgent.Api.Application.Settings;
+using MyFirstMafAgent.Api.Application.Todos;
 using MyFirstMafAgent.Api.Infrastructure.Persistence;
 using MyFirstMafAgent.Api.Infrastructure.Settings;
+using MyFirstMafAgent.Api.Options;
 using MyFirstMafAgent.Api.Persistence;
 using SqlSugar;
 
@@ -25,12 +29,25 @@ public static class PersistenceModule
 {
     public static IServiceCollection AddSqlSugarPersistence(this IServiceCollection services, string connectionString)
     {
-        services.AddSingleton(_ => new SqlSugarScope(new ConnectionConfig
+        services.AddSingleton(sp =>
         {
-            ConnectionString = connectionString,
-            DbType = DbType.PostgreSQL,
-            IsAutoCloseConnection = true
-        }));
+            // 慢查询回调必须挂在每个 SqlSugarClient 上（Scope 会为每个作用域新建上下文），
+            // 所以走带 configure 动作的构造函数，而不是只在 Scope 上设一次。
+            var diagnostics = sp.GetRequiredService<IOptions<DatabaseDiagnosticsOptions>>().Value;
+            var configure = SlowQueryLogger.CreateConfigurator(
+                diagnostics, sp.GetRequiredService<ILoggerFactory>());
+
+            var config = new ConnectionConfig
+            {
+                ConnectionString = connectionString,
+                DbType = DbType.PostgreSQL,
+                IsAutoCloseConnection = true
+            };
+
+            return configure is null
+                ? new SqlSugarScope(config)
+                : new SqlSugarScope(config, configure);
+        });
 
         // 长寿命后台循环每轮结束时必须归还连接，否则连接池会被慢性占满（见接口注释）。
         services.AddSingleton<IConnectionReleaser, SqlSugarConnectionReleaser>();
@@ -66,6 +83,18 @@ public static class PersistenceModule
         // DDD 分层：领域仓储端口 → 基础设施实现。
         services.AddSingleton<SqlSugarNoteRepository>();
         services.AddSingleton<INoteRepository>(sp => sp.GetRequiredService<SqlSugarNoteRepository>());
+        // 活跃度报告是纯读的跨表统计，单独一个 store，不塞进 KnowledgeBaseStore（后者负责资料状态机）。
+        services.AddSingleton<SqlSugarActivityStore>();
+        services.AddSingleton<IActivityQuery>(sp => sp.GetRequiredService<SqlSugarActivityStore>());
+        // 知识图谱同样是纯读的跨表查询（含每份资料的向量重心）。
+        services.AddSingleton<SqlSugarKnowledgeGraphStore>();
+        services.AddSingleton<IKnowledgeGraphQuery>(sp => sp.GetRequiredService<SqlSugarKnowledgeGraphStore>());
+        // 学习画像快照：按「知识库 + 本地日期」唯一，一天一份。
+        services.AddSingleton<SqlSugarLearningProfileStore>();
+        services.AddSingleton<ILearningProfileStore>(sp => sp.GetRequiredService<SqlSugarLearningProfileStore>());
+        // 概念实体（N5）：实体表 + 提及表 + 抽取状态表，都只有这一个实现。
+        services.AddSingleton<SqlSugarEntityStore>();
+        services.AddSingleton<IEntityRepository>(sp => sp.GetRequiredService<SqlSugarEntityStore>());
         services.AddSingleton<SqlSugarTopicRepository>();
         services.AddSingleton<ITopicRepository>(sp => sp.GetRequiredService<SqlSugarTopicRepository>());
         services.AddSingleton<SqlSugarStudyRepository>();
@@ -106,6 +135,28 @@ public static class PersistenceModule
         // 长任务队列（落库 + 租约，重启不丢任务）。
         services.AddSingleton<SqlSugarJobQueue>();
         services.AddSingleton<IJobQueue>(sp => sp.GetRequiredService<SqlSugarJobQueue>());
+
+        // 待办：全局表，与知识库无关。仓储 + 应用服务都是无状态单例。
+        services.AddSingleton<SqlSugarTodoRepository>();
+        services.AddSingleton<ITodoRepository>(sp => sp.GetRequiredService<SqlSugarTodoRepository>());
+        services.AddSingleton<TodoService>();
+
+        // AI 建待办：解析（只读，永不写库）与批量落库（幂等）分开注册。
+        // 批量服务显式传入变更信号：少了它，AI 建出来的待办要等下一轮轮询才会提醒。
+        services.AddSingleton<TodoParseService>();
+
+        // 学习计划（N4）：也走「只出草稿」的路子，但依赖 scoped 的学习画像服务，
+        // 所以这里必须是 scoped——把它注册成单例会在容器校验时报「单例不能消费 scoped」。
+        services.AddScoped<TodoPlanService>();
+        services.AddSingleton(sp => new TodoBatchService(
+            sp.GetRequiredService<ITodoRepository>(),
+            signal: sp.GetRequiredService<TodoReminderSignal>()));
+
+        // 提醒链路：变更信号（写操作后叫醒调度器）→ 广播器（推给壳层）→ 推进器（CAS + 投递）。
+        // 三者都必须单例：各自持有跨请求的状态（信号量、订阅表），new 一份就等于没有。
+        services.AddSingleton<TodoReminderSignal>();
+        services.AddSingleton<TodoReminderStream>();
+        services.AddSingleton<TodoReminderProcessor>();
 
         return services;
     }

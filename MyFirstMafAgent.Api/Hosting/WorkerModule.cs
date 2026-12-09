@@ -1,4 +1,5 @@
 using MyFirstMafAgent.Api.Application.Avatar;
+using MyFirstMafAgent.Api.Application.Todos;
 using MyFirstMafAgent.Api.Documents;
 
 namespace MyFirstMafAgent.Api.Hosting;
@@ -19,6 +20,8 @@ public static class WorkerModule
         services.AddHostedService<AvatarIngestionWorker>();
         // 词法检索的预分词回填：只为历史切片补 kb_chunks.lexical_tokens，正常空转。
         services.AddHostedService<LexicalIndexWorker>();
+        // 待办提醒：睡到下一次 next_remind_at，到点推进并广播；不是轮询。
+        services.AddHostedService<TodoReminderScheduler>();
         return services;
     }
 }

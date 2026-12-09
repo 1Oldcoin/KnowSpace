@@ -31,6 +31,34 @@ contextBridge.exposeInMainWorld('desktopHost', {
   setPrefs: (patch) => ipcRenderer.invoke('desktop:prefs-set', patch),
 
   /**
+   * 显示主窗口（可选切到某个视图）。用于页面内「查看待办」之类需要把窗口调到前台的动作。
+   * 主进程侧是幂等的：窗口不存在就重建，已最小化就还原。
+   */
+  showWindow: (view) => ipcRenderer.invoke('desktop:window-show', view),
+
+  /** 全局静默状态（托盘「静默 1 小时」与设置页共用）。 */
+  getReminderState: () => ipcRenderer.invoke('desktop:reminders-state'),
+
+  /** 设置全局静默；minutes=0 立即取消。只存在内存里，重启即失效。 */
+  setReminderMute: (minutes) => ipcRenderer.invoke('desktop:reminders-mute', minutes),
+
+  /**
+   * 告诉主进程「待办排期变了」，让它重新武装 Windows 计划任务。
+   * 页面在每次增 / 改 / 删 / 开关 / 延后之后调用；主进程侧是幂等的。
+   */
+  notifyTodosChanged: () => ipcRenderer.invoke('desktop:todos-changed'),
+
+  /**
+   * 订阅主进程发来的导航请求（点通知卡片时跳转到待办页）。
+   * 返回取消订阅函数，组件卸载时务必调用。
+   */
+  onNavigate: (callback) => {
+    const listener = (_event, view) => callback(view);
+    ipcRenderer.on('desktop:navigate', listener);
+    return () => ipcRenderer.removeListener('desktop:navigate', listener);
+  },
+
+  /**
    * 订阅更新状态推送。返回取消订阅函数，组件卸载时务必调用，
    * 否则每次重新挂载都会多一个监听器。
    */

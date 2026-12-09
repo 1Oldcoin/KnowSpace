@@ -66,10 +66,8 @@ public sealed class KnowledgePackageStore(KnowledgeBaseStore documents, SqlSugar
     /// 回滚专用：按「笔记 → 专题 → 资料行 → 知识库」的顺序删干净。
     /// 放在一个事务里，避免删到一半又留下半个空壳。
     /// </summary>
-    public async Task DeleteKnowledgeBaseAsync(Guid knowledgeBaseId, CancellationToken cancellationToken)
-    {
-        await database.Ado.BeginTranAsync();
-        try
+    public async Task DeleteKnowledgeBaseAsync(Guid knowledgeBaseId, CancellationToken cancellationToken) =>
+        await DatabaseTransaction.UseTransactionAsync(database, async () =>
         {
             await database.Deleteable<NoteSchemaEntity>()
                 .Where(note => note.KnowledgeBaseId == knowledgeBaseId)
@@ -84,14 +82,8 @@ public sealed class KnowledgePackageStore(KnowledgeBaseStore documents, SqlSugar
                 .Where(entity => entity.Id == knowledgeBaseId)
                 .ExecuteCommandAsync(cancellationToken);
 
-            await database.Ado.CommitTranAsync();
-        }
-        catch
-        {
-            await database.Ado.RollbackTranAsync();
-            throw;
-        }
-    }
+            return true;
+        });
 
     private static KnowledgePackageBase ToDomain(KnowledgeBaseInfo info) =>
         new(info.Id, info.Name, info.CreatedAt);

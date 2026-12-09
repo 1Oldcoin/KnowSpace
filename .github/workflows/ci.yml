@@ -1,0 +1,123 @@
+name: CI
+
+# 交付标准里的每一条以前都靠提交者自觉手跑。这里把它固化成一扇门。
+#
+# 两条设计约束：
+#   1. 检出时关闭 LFS：ExternalTools/ffmpeg 的三个 exe 约 303 MB，走 LFS。
+#      GitHub 免费额度是 1 GB/月流量，每次 CI 都拉一次会让额度很快见底。
+#      现有测试不读取这些二进制，关掉不影响任何断言。
+#   2. 前端与后端拆成独立作业：前端失败不该掩盖后端编译结果，反之亦然。
+
+on:
+  push:
+    branches: [dev, main, master]
+  pull_request:
+    branches: [dev, main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: 后端（构建 + 架构 + 依赖 + 测试）
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # ffmpeg 走 Git LFS，CI 不需要这些二进制；关掉可省约 303 MB 流量/次。
+          lfs: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          # 项目是 net10.0；不写死补丁版本，让 runner 取该特性带最新补丁。
+          dotnet-version: '10.0.x'
+
+      - name: 还原
+        run: dotnet restore MyFirstMafAgent.slnx
+
+      - name: Release 构建（解决方案）
+        run: dotnet build MyFirstMafAgent.slnx -c Release --no-restore
+
+      - name: 分层依赖检查
+        shell: pwsh
+        run: ./scripts/Check-Architecture.ps1
+
+      - name: 依赖漏洞检查
+        shell: pwsh
+        run: ./scripts/Check-Dependencies.ps1
+
+      - name: 版本号一致性
+        # 备份清单里的 appVersion 取自程序集版本；两处版本漂移会让「哪份备份是哪个版本」
+        # 事后无法判断，所以在这里拦住。
+        shell: pwsh
+        run: ./scripts/Check-VersionConsistency.ps1
+
+      - name: 单元测试
+        # 现有测试不连真实数据库：SqlSugar 相关的用例只用 ToSql() 校验生成的 SQL。
+        run: dotnet test MyFirstMafAgent.Api.Tests/MyFirstMafAgent.Api.Tests.csproj -c Release --no-build --logger "trx;LogFileName=test-results.trx"
+
+      - name: 上传测试结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: '**/TestResults/*.trx'
+          if-no-files-found: ignore
+
+  frontend:
+    name: 前端（类型检查 + 构建）
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: FrontEnd/myfist-agent
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.18.0'
+          cache: npm
+          cache-dependency-path: FrontEnd/myfist-agent/package-lock.json
+
+      - run: npm ci
+      - name: 构建（含 vue-tsc 类型检查）
+        run: npm run build
+
+  desktop:
+    name: 桌面（更新器单测）
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop-electron
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.18.0'
+          cache: npm
+          cache-dependency-path: desktop-electron/package-lock.json
+
+      - run: npm ci
+      - run: npm run test:updater
+
+  docs:
+    name: 文档（链接检查）
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - name: 相对链接检查
+        shell: pwsh
+        run: ./scripts/Check-DocLinks.ps1

@@ -98,18 +98,13 @@ public sealed class SqlSugarTopicRepository(SqlSugarScope database) : ITopicRepo
             .Where(item => item.Id == topic.Id && item.KnowledgeBaseId == topic.KnowledgeBaseId)
             .ExecuteCommandAsync(cancellationToken);
 
-    public async Task<bool> DeleteAsync(Guid knowledgeBaseId, Guid topicId, CancellationToken cancellationToken)
-    {
-        await database.Ado.BeginTranAsync();
-        try
+    public Task<bool> DeleteAsync(Guid knowledgeBaseId, Guid topicId, CancellationToken cancellationToken) =>
+        DatabaseTransaction.UseTransactionAsync(database, async () =>
         {
             var exists = await database.Queryable<TopicSchemaEntity>()
                 .AnyAsync(topic => topic.Id == topicId && topic.KnowledgeBaseId == knowledgeBaseId, cancellationToken);
-            if (!exists)
-            {
-                await database.Ado.RollbackTranAsync();
-                return false;
-            }
+            // 不存在时不做任何写入；辅助方法会提交一个空事务，等价于原来的提前回滚。
+            if (!exists) return false;
 
             // 专题删除后只解除资料归属，不删除资料本身。
             await database.Updateable<KnowledgeDocumentSchemaEntity>()
@@ -125,15 +120,8 @@ public sealed class SqlSugarTopicRepository(SqlSugarScope database) : ITopicRepo
                 .Where(topic => topic.Id == topicId && topic.KnowledgeBaseId == knowledgeBaseId)
                 .ExecuteCommandAsync(cancellationToken);
 
-            await database.Ado.CommitTranAsync();
             return true;
-        }
-        catch
-        {
-            await database.Ado.RollbackTranAsync();
-            throw;
-        }
-    }
+        });
 
     public async Task<DocumentTopicAssignResult> AssignDocumentAsync(Guid documentId, Guid? topicId, CancellationToken cancellationToken)
     {

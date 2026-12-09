@@ -234,7 +234,7 @@ public static class McpAccessEndpoints
                 ["version"] = "1.0.0",
                 ["title"] = "知间知识库"
             },
-            ["description"] = "把本地知识库以 Streamable HTTP 暴露给外部智能体。OAuth 只决定谁被授权；每次工具调用仍由能力、工具白名单、知识库范围与限流逐次判定。",
+            ["description"] = "把本地知识库、分身记忆、聊天历史与待办以 Streamable HTTP 暴露给外部智能体。OAuth 只决定谁被授权；每次工具调用仍由能力、工具白名单、知识库范围与限流逐次判定。",
             ["transports"] = new JsonArray(new JsonObject
             {
                 ["type"] = "streamable-http",
