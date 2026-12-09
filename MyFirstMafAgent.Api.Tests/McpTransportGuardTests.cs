@@ -97,7 +97,8 @@ public sealed class McpTransportGuardTests
     {
         var guard = CreateGuard(allowedOrigins: ["https://inspector.example.com"]);
 
-        Assert.Null(guard.Validate(Context("kb.example.com", "https://inspector.example.com")));
+        // 配置的是浏览器来源；服务端主机仍必须自己进白名单（回环或 Mcp:AllowedHosts）。
+        Assert.Null(guard.Validate(Context("127.0.0.1:5056", "https://inspector.example.com")));
     }
 
     [Fact]

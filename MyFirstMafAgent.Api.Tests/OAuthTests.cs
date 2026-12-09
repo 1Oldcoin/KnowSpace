@@ -261,7 +261,8 @@ public sealed class OAuthTokenServiceTests : IDisposable
 
         Assert.Contains("\"kty\":\"EC\"", jwks);
         Assert.Contains("\"crv\":\"P-256\"", jwks);
-        Assert.DoesNotContain("d\"", jwks); // 私钥参数绝不能出现在 JWKS 里
+        // 私钥参数不能出现在 JWKS 里；按 JSON 属性名匹配，避免被 "kid" 这种键名误命中。
+        Assert.DoesNotContain("\"d\":", jwks);
     }
 
     [Fact]

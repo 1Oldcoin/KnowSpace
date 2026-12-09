@@ -54,7 +54,8 @@ public sealed class TodoExportFormatterTests
         var lines = Encoding.UTF8.GetString(export.Content)
             .Split('\n', StringSplitOptions.RemoveEmptyEntries);
 
-        Assert.Equal("标题,开始,结束,提前(分钟),提醒时刻,重复,星期,日期,下次提醒,启用,静音,来源", lines[0].TrimEnd('\r'));
+        // 首行开头的 BOM 是导出契约的一部分（另有用例扣住），比较表头时去掉它。
+        Assert.Equal("标题,开始,结束,提前(分钟),提醒时刻,重复,星期,日期,下次提醒,启用,静音,来源", lines[0].TrimStart('\uFEFF').TrimEnd('\r'));
         Assert.Equal(3, lines.Length);
         Assert.Equal(2, export.Count);
     }

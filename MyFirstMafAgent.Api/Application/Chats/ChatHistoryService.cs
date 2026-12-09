@@ -91,7 +91,10 @@ public sealed class ChatHistoryService(IChatHistoryStore store)
 
         var allowedSources = scope.AllowPersonalSources
             ? sources
-            : sources.Where(source => string.Equals(source, ChatHistorySources.Knowledge, StringComparison.Ordinal)).ToList();
+            : sources.Count == 0
+                // 空列表代表 "all"；受限客户端把 "all" 收窄成只剩知识库，而不是直接判错。
+                ? [ChatHistorySources.Knowledge]
+                : sources.Where(source => string.Equals(source, ChatHistorySources.Knowledge, StringComparison.Ordinal)).ToList();
 
         if (!scope.AllowPersonalSources && allowedSources.Count == 0)
             return ([], null, "当前客户端没有读取私人对话（分身 / 伴侣）的权限，请指定 source=knowledge。");
