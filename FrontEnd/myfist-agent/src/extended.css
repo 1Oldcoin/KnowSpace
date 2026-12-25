@@ -715,6 +715,7 @@
   background: #fff;
   font-size: 9px;
 }
+.note-editor-scrim { cursor: default; overscroll-behavior: contain; }
 .note-editor {
   width: min(100%, 620px);
   max-height: 88vh;
@@ -725,6 +726,7 @@
   background: #fff;
   box-shadow: 0 24px 60px #20342a2b;
 }
+.note-editor:focus { outline: none; }
 .note-editor-head { display: flex; align-items: flex-start; gap: 11px; margin-bottom: 12px; }
 .note-editor-head h2 { margin: 0; color: #3c4a42; font-size: 14px; font-weight: 600; }
 .note-editor-head p { margin: 4px 0 0; color: #98a29b; font-size: 9px; }

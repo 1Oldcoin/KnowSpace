@@ -18,7 +18,7 @@
 这个目录**不是**源码，是随应用分发的 PostgreSQL 二进制。`PortablePostgresHost` 在
 `ConnectionStrings:KnowledgeBase` 留空时用它启动本地数据库：`initdb` 建集群 → `pg_ctl start`
 → 建库 → `CREATE EXTENSION vector`；应用退出时 `pg_ctl stop -m fast`。**数据库的整个生命周期
-由 .NET API 负责**，Electron 壳只拉起 API，不知道数据库存在。
+由 .NET API 负责**，Tauri 壳只拉起 API，不知道数据库存在。
 
 ## 目录结构
 

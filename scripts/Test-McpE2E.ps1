@@ -65,7 +65,7 @@ Write-Host "kbA=$kbA kbB=$kbB"
 
 # ---------- cleanup any earlier test clients ----------
 $old = (Invoke-Json 'GET' "$base/api/agent-clients" $null).Content | ConvertFrom-Json
-foreach ($c in $old.clients) { Invoke-Json 'DELETE' "$base/api/agent-clients/$($c.id)" $null | Out-Null }
+foreach ($c in $old.clients) { Invoke-Json 'POST' "$base/api/agent-clients/$($c.id)/delete" $null | Out-Null }
 
 # ---------- create clients ----------
 $reader = (Invoke-Json 'POST' "$base/api/agent-clients" @{
@@ -167,7 +167,7 @@ $afterRotateOld = Mcp $readerKey @{ jsonrpc = '2.0'; id = 30; method = 'tools/li
 $afterRotateNew = Mcp $rotated.key @{ jsonrpc = '2.0'; id = 31; method = 'tools/list'; params = @{} }
 Check 'rotate-invalidates-old' ($afterRotateOld.Status -eq 401 -and $afterRotateNew.Status -eq 200) ("old=" + $afterRotateOld.Status + " new=" + $afterRotateNew.Status)
 
-Invoke-Json 'PUT' "$base/api/agent-clients/$($writer.client.id)" @{ enabled = $false } | Out-Null
+Invoke-Json 'POST' "$base/api/agent-clients/$($writer.client.id)" @{ enabled = $false } | Out-Null
 $disabled = Mcp $writerKey @{ jsonrpc = '2.0'; id = 32; method = 'tools/list'; params = @{} }
 Check 'disabled-403' ($disabled.Status -eq 403) ("status=" + $disabled.Status)
 

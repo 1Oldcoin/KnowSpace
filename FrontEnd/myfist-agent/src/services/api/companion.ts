@@ -44,7 +44,7 @@ export async function generateCompanionPersona(profileId: string): Promise<Compa
 }
 
 export async function deleteCompanion(profileId: string): Promise<void> {
-  await requestVoid(`/api/companions/${profileId}`, { method: 'DELETE' })
+  await requestVoid(`/api/companions/${profileId}`, { method: 'POST' })
 }
 
 export async function createCompanionSession(profileId: string, title: string): Promise<CompanionSession> {

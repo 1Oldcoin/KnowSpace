@@ -6,10 +6,10 @@
 
 [中文](README.md) · [English](README.en.md)
 
-[![Release](https://img.shields.io/badge/release-1.0.5-2ea44f)](https://github.com/1Oldcoin/KnowSpace/releases/tag/v1.0.5)
+[![Release](https://img.shields.io/badge/release-1.0.6-2ea44f)](https://github.com/1Oldcoin/KnowSpace/releases/tag/v1.0.6)
 [![.NET](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![Vue](https://img.shields.io/badge/Vue-3.5-42b883?logo=vuedotjs&logoColor=white)](https://vuejs.org/)
-[![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
+[![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)](https://tauri.app/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17%20%2B%20pgvector-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey)]()
 
@@ -79,7 +79,7 @@ Two usage rules:
 ```mermaid
 graph TD
     A["Vue 3 + TypeScript + Vite<br/>Upload / materials / notes / Q&A / companion UI"]
-    B["Electron main process<br/>window · dedicated port · one-time token · sidecar lifecycle"]
+    B["Tauri main process<br/>window · dedicated port · one-time token · sidecar lifecycle"]
     C["ASP.NET Core (.NET 10)<br/>API · validation · MAF agent · RAG orchestration"]
     D["Background jobs<br/>parse → chunk → embed · FFmpeg + Whisper transcription"]
     E["Local file system<br/>originals / uploads"]
@@ -97,7 +97,7 @@ graph TD
 **Key design decisions**
 
 - **The backend is one unit**: API + native tools + embedding model ship as a single distributable (on Windows it bundles portable PostgreSQL and ffmpeg; on Linux those come from system packages, see "Option 3"). Install once, run immediately — users never install a database themselves.
-- **Electron is only a shell**: it handles the window, port allocation, token injection and subprocess lifecycle, with no business logic. The same backend also runs as a console app or a container. If the backend is lost (crash / killed by security software) the window reconnects to the new address automatically, no app restart needed.
+- **Tauri is only a shell**: it handles the window, port allocation, token injection and subprocess lifecycle, with no business logic. The same backend also runs as a console app or a container. If the backend is lost (crash / killed by security software) it reconnects automatically; the frontend always talks to the shell's local reverse proxy, so a new backend port does not reload the page.
 - **Single composition root**: the desktop host and the console host share the same startup flow and HTTP pipeline.
 - **Fast startup path**: when the database schema is unchanged, DDL and catalog queries are skipped and the backend is ready within a second or two.
 
@@ -119,7 +119,7 @@ Each release ships the following artifacts:
 | `Zhijian-linux-x64-x.y.z.tar.gz` | Full Linux build (self-contained API + web UI + `deploy/linux`; no .NET needed on the target; PostgreSQL installed by `install.sh`) |
 | `Zhijian-linux-x64-x.y.z-minimal.tar.gz` | Minimal Linux build (API only, no web UI; for API-only / reverse-proxy deployments) |
 
-`latest.yml` and `.blockmap` are only used by Electron auto-update; manual deployments can ignore them.
+`latest.json` (or the legacy `latest.yml`) and `.blockmap` are only used by desktop auto-update; manual deployments can ignore them.
 
 ### Option 2: Docker (Linux server, all-in-one)
 
@@ -133,8 +133,7 @@ docker compose up -d --build   # one container: API + web UI + PostgreSQL 17 + p
 
 First start runs `initdb` plus the full schema creation, about 30–90 s (`docker compose logs -f app` shows progress).
 
-> **The container build is aimed at the MCP server plus API administration.** `/api` is protected by `X-Api-Token`, which the desktop shell injects; see [`docs/MCP-ACCESS.md`](docs/MCP-ACCESS.md) §4.4 for creating keys and calling tools with curl.
-> To use the full UI in a browser, put a reverse proxy in front that authenticates and injects `X-Api-Token` ([`docs/CLOUD-DEPLOYMENT.md`](docs/CLOUD-DEPLOYMENT.md) §3.1 A).
+> **Browser UI**: with `MAF_SERVER_TOKEN` configured, opening the page first asks for that key to initialize the admin account (nickname, username, password). After that, sign in with the username and password; the key is no longer used for direct web login. (The desktop client needs no key because its local proxy injects a one-time token.) You can still create keys and call tools with curl ([`docs/MCP-ACCESS.md`](docs/MCP-ACCESS.md) §4.4) or inject `X-Api-Token` from a reverse proxy ([`docs/CLOUD-DEPLOYMENT.md`](docs/CLOUD-DEPLOYMENT.md) §3.1).
 
 `LLM_API_KEY` is **required** (DeepSeek or any OpenAI-compatible endpoint). Upload, chunking and embedding still work without it; only Q&A and summarization fail with a 401 at call time. The startup log also prints a warning naming the missing setting.
 
@@ -189,10 +188,9 @@ the backend under an `app/` subdirectory, so `--source` differs between layouts:
 </details>
 
 > **The two Linux builds differ only in frontend static files**: the full build serves the frontend from `wwwroot/`;
-> the minimal build keeps only the API and background capabilities. The Electron shell only ships with the Windows installer.
+> the minimal build keeps only the API and background capabilities. The Tauri shell only ships with the Windows installer.
 >
-> On bare metal you can use the UI through a reverse proxy that authenticates and injects `X-Api-Token`
-> (`docs/CLOUD-DEPLOYMENT.md` §3.1), or manage it with curl (`docs/MCP-ACCESS.md` §4.4).
+> On bare metal, configure `MAF_SERVER_TOKEN` to initialize the admin account in the browser and then sign in with username and password; you can also use a reverse proxy that injects `X-Api-Token` (`docs/CLOUD-DEPLOYMENT.md` §3.1) or manage it with curl (`docs/MCP-ACCESS.md` §4.4).
 
 The Linux database runtime is installed by `install.sh`:
 
@@ -236,10 +234,10 @@ cd FrontEnd/myfist-agent && npm run build
 Desktop shell:
 
 ```bash
-cd desktop-electron
+cd desktop-tauri
 npm install
-npm start          # run in dev
-npm run dist:full  # build the NSIS installer
+npm run dev        # Tauri + Vite dev shell
+# build the NSIS installer from the repo root: scripts\Build-TauriInstaller.ps1
 ```
 
 **Native tools**: ffmpeg / the embedding model / portable PostgreSQL under `MyFirstMafAgent.Api/ExternalTools/` **ship with the repository**, so a clone is ready to use:
@@ -263,7 +261,7 @@ powershell -ExecutionPolicy Bypass -File scripts\Download-ExternalTools.ps1 -Tar
 
 The two native tools cover different capabilities:
 
-- **ffmpeg** handles video / audio parsing (provided by apt on Linux).
+- **ffmpeg** handles video / audio parsing (bundled as a static binary in the container image; installed via apt on bare-metal Linux).
 - **Portable PostgreSQL** is the default database; you can also point `PortablePostgres__BinDirectory` at a system install's `bin`, or set `PortablePostgres__Enabled=false` and use an external connection string.
 
 Runtime data (`App_Data/pgdata`, `App_Data/uploads`) is not in the repository. First startup runs `initdb` and creates the schema, so `dotnet run` on a fresh clone gives you a clean, working database.
@@ -329,12 +327,12 @@ This three-level fallback means notifications disabled by the OS or security sof
 
 ## Desktop auto-update
 
-The installer's `resources/app-update.yml` points at this repository's GitHub Releases (`publish: provider: github` in `electron-builder.yml`). Full release flow:
+The installer reads `latest.json` from this repository's GitHub Releases (the shell also accepts the legacy `latest.yml`). Full release flow:
 
 ```powershell
-# 1. Bump version in desktop-electron\package.json (e.g. 1.0.5)
+# 1. Bump version in desktop-tauri\tauri.conf.json (e.g. 1.0.5)
 # 2. Build (builds under %TEMP% and copies back to publish\releases by default, see script comments)
-powershell -ExecutionPolicy Bypass -File scripts\Build-ElectronInstaller.ps1
+powershell -ExecutionPolicy Bypass -File scripts\Build-TauriInstaller.ps1
 # 3. Create a GitHub Release and upload latest.yml + installer + blockmap
 powershell -ExecutionPolicy Bypass -File scripts\Publish-Release.ps1 -Version 1.0.5
 ```
@@ -360,7 +358,7 @@ The update source can be overridden (highest priority first): env var `MAF_UPDAT
 | [`docs/JOBS.md`](docs/JOBS.md) | Job center: concurrency, quotas, leases, retries and event stream |
 | [`docs/PLUGIN-DEVELOPER-MANUAL.md`](docs/PLUGIN-DEVELOPER-MANUAL.md) | Plugin developer manual: 15-minute start, manifest fields, capabilities, packaging |
 | [`docs/PLUGIN-LIFECYCLE.md`](docs/PLUGIN-LIFECYCLE.md) | Plugin lifecycle and security model (how the core validates, isolates and audits) |
-| [`desktop-electron/README.md`](desktop-electron/README.md) | Desktop shell: startup/exit sequence, splash customization, auto-update |
+| [`desktop-tauri/README.md`](desktop-tauri/README.md) | Desktop shell: startup/exit sequence, local proxy, auto-update, data paths |
 
 ## Repository layout
 
@@ -377,7 +375,7 @@ MyFirstMafAgent.Api/          ASP.NET Core backend (composition root ApiHost + m
 MyFirstMafAgent.Api.Tests/    xUnit tests
 MyFirstMafAgent.Plugins.Sdk/  plugin SDK (referenced by third-party plugins)
 FrontEnd/myfist-agent/        Vue 3 + TS + Vite frontend
-desktop-electron/             Electron main process and packaging config
+desktop-tauri/                Tauri 2 shell (Rust) and NSIS packaging config
 scripts/                      build, release and verification scripts
 samples/                      sample plugins
 docs/                         documentation
@@ -387,7 +385,7 @@ docs/                         documentation
 
 | Surface | Used by | Credential | Notes |
 | --- | --- | --- | --- |
-| `/api` | UI | `X-Api-Token` | Desktop: regenerated on every launch, never persisted; server: long-lived token or injected by a reverse proxy |
+| `/api` | UI | `X-Api-Token` or web login session cookie | Desktop: one-time token injected by the local proxy, never persisted; server: use the long-lived key once to initialize the admin account (nickname/username/password), then sign in with username and password for an HttpOnly session cookie; reverse-proxy `X-Api-Token` injection still works |
 | `/mcp` | External agents | `X-Api-Key` / `Bearer` | Long-lived key; only the SHA-256 hash + prefix are stored, plaintext shown once at creation |
 | Static assets | Browser | none | Landing page and `assets/*` |
 

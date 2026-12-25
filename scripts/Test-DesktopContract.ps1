@@ -4,7 +4,7 @@
     Desktop contract smoke test: local API token gate, strict CSP and graceful shutdown.
 
 .DESCRIPTION
-    Starts the published API exactly the way the Electron shell does (random loopback port,
+    Starts the published API exactly the way the Tauri shell does (random loopback port,
     token via environment variable, ready file), then asserts:
       1. /api/* without the token   -> 401
       2. /api/* with a wrong token  -> 401

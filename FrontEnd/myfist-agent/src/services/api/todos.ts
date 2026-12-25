@@ -64,14 +64,14 @@ export async function createTodo(payload: TodoPayload): Promise<TodoItem> {
 
 export async function updateTodo(id: string, payload: TodoPayload): Promise<TodoItem> {
   return await request<TodoItem>(`/api/todos/${id}`, {
-    method: 'PUT',
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   })
 }
 
 export async function deleteTodo(id: string): Promise<void> {
-  await requestVoid(`/api/todos/${id}`, { method: 'DELETE' })
+  await requestVoid(`/api/todos/${id}/delete`, { method: 'POST' })
 }
 
 /** 切换提醒开关。单独一个接口而不是走 updateTodo，避免整条待办被旧值覆盖。 */

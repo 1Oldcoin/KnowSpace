@@ -81,6 +81,6 @@ public static class MediaEndpoints
         }).DisableAntiforgery();
 
         // 删除模型：用于回收磁盘，也是验证"离线提示"的最快方式。
-        routes.MapDelete("/whisper", (WhisperModelManager manager) => Results.Ok(manager.Delete()));
+        routes.MapPost("/whisper", (WhisperModelManager manager) => Results.Ok(manager.Delete()));
     }
 }

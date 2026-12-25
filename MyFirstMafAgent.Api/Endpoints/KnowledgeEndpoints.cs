@@ -39,7 +39,7 @@ public static class KnowledgeEndpoints
 
         // 删除知识库是破坏性且不可恢复的动作：资料、切片、向量、笔记、专题、问答历史一起消失。
         // 默认知识库由应用服务拒绝（409），这里只负责把三种结果翻译成状态码。
-        knowledgeBaseRoutes.MapDelete("/{knowledgeBaseId:guid}", async (
+        knowledgeBaseRoutes.MapPost("/{knowledgeBaseId:guid}", async (
             Guid knowledgeBaseId,
             KnowledgeBaseDeletionService deletion,
             CancellationToken cancellationToken) =>
@@ -204,7 +204,7 @@ public static class KnowledgeEndpoints
             return Results.File(storagePath, document.ContentType, document.FileName, enableRangeProcessing: true);
         });
 
-        documentRoutes.MapDelete("/{documentId:guid}", async (
+        documentRoutes.MapPost("/{documentId:guid}", async (
             Guid documentId,
             KnowledgeBaseStore store,
             LocalDocumentStore storage,
@@ -250,7 +250,7 @@ public static class KnowledgeEndpoints
                     session.UploadedBytes, uploads.ChunkSizeBytes, session.Status, session.DocumentId?.ToString()));
         });
 
-        uploadRoutes.MapPut("/{uploadId:guid}/chunks", async Task<IResult> (
+        uploadRoutes.MapPost("/{uploadId:guid}/chunks", async Task<IResult> (
             Guid uploadId,
             long offset,
             HttpRequest request,
@@ -426,7 +426,7 @@ public static class KnowledgeEndpoints
             return Results.Ok(await sessions.ListSessionsAsync(knowledgeBaseId, cancellationToken));
         });
 
-        historyRoutes.MapPut("/{sessionId:guid}", async (
+        historyRoutes.MapPost("/{sessionId:guid}", async (
             Guid knowledgeBaseId,
             Guid sessionId,
             RenameKnowledgeChatSessionRequest request,
@@ -441,7 +441,7 @@ public static class KnowledgeEndpoints
                 : Results.NotFound();
         });
 
-        historyRoutes.MapDelete("/{sessionId:guid}", async (
+        historyRoutes.MapPost("/{sessionId:guid}/delete", async (
             Guid knowledgeBaseId,
             Guid sessionId,
             KnowledgeChatStore sessions,

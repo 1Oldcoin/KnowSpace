@@ -19,18 +19,18 @@ public static class TopicEndpoints
             ApiResults.ExecuteAsync(async () =>
                 Results.Ok(await topics.CreateAsync(knowledgeBaseId, request.Name, request.Color, cancellationToken))));
 
-        topicRoutes.MapPut("/{topicId:guid}", (Guid knowledgeBaseId, Guid topicId, UpdateTopicRequest request, TopicService topics, CancellationToken cancellationToken) =>
+        topicRoutes.MapPost("/{topicId:guid}", (Guid knowledgeBaseId, Guid topicId, UpdateTopicRequest request, TopicService topics, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
                 Results.Ok(await topics.UpdateAsync(knowledgeBaseId, topicId, request.Name, request.Color, cancellationToken))));
 
-        topicRoutes.MapDelete("/{topicId:guid}", (Guid knowledgeBaseId, Guid topicId, TopicService topics, CancellationToken cancellationToken) =>
+        topicRoutes.MapPost("/{topicId:guid}/delete", (Guid knowledgeBaseId, Guid topicId, TopicService topics, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
             {
                 await topics.DeleteAsync(knowledgeBaseId, topicId, cancellationToken);
                 return Results.NoContent();
             }));
 
-        documentRoutes.MapPut("/{documentId:guid}/topic", (Guid documentId, AssignDocumentTopicRequest request, TopicService topics, CancellationToken cancellationToken) =>
+        documentRoutes.MapPost("/{documentId:guid}/topic", (Guid documentId, AssignDocumentTopicRequest request, TopicService topics, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
             {
                 var result = await topics.AssignDocumentAsync(documentId, request.TopicId, cancellationToken);

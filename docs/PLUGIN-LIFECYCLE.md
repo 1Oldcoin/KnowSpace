@@ -113,13 +113,13 @@ plugins/
 | GET | `/api/plugins/{id}/items?knowledgeBaseId=&limit=` | 平台条目映射（含墓碑状态与对应资料 ID） |
 | GET | `/api/plugins/{id}/sync-state` | 每个 `插件×能力×知识库` 的游标与上次同步结果 |
 | POST | `/api/plugins/{id}/enabled` | `{ enabled }`，停用会停进程，启用会重走四道闸门 |
-| PUT | `/api/plugins/{id}/config` | `{ config: {...} }`，按 manifest 的 JSON Schema 校验后重启；缺 `config` 字段返回 400 |
-| PUT | `/api/plugins/{id}/permissions` | `{ permissions: ["network"] }`，完整集合而非增量 |
-| PUT | `/api/plugins/{id}/scope` | `{ allowedKnowledgeBaseIds: [], maxDocuments: 0 }`，空数组=不限制，0=跟随全局默认 |
+| POST | `/api/plugins/{id}/config` | `{ config: {...} }`，按 manifest 的 JSON Schema 校验后重启；缺 `config` 字段返回 400 |
+| POST | `/api/plugins/{id}/permissions` | `{ permissions: ["network"] }`，完整集合而非增量 |
+| POST | `/api/plugins/{id}/scope` | `{ allowedKnowledgeBaseIds: [], maxDocuments: 0 }`，空数组=不限制，0=跟随全局默认 |
 | POST | `/api/plugins/{id}/restart` | 手动重启 |
 | POST | `/api/plugins/install` | `multipart/form-data` 上传 ZIP，安装后立刻尝试启动 |
 | POST | `/api/plugins/{id}/rollback` | 切回 `active.json` 的 `previous`，启动失败自动切回 |
-| DELETE | `/api/plugins/{id}` | 卸载：停进程、删版本与数据目录、删安装记录 |
+| POST | `/api/plugins/{id}/delete` | 卸载：停进程、删版本与数据目录、删安装记录 |
 | GET | `/api/plugins/{id}/audit?limit=` | 单个插件审计（时间倒序） |
 | GET | `/api/plugins/audit?pluginId=&limit=` | 全局审计 |
 | GET | `/api/plugins/concurrency` | 每个插件的并发占用：`concurrencyLimit` / `running` / `queued` / `queueLimit` + 能力级明细 |
@@ -231,9 +231,9 @@ $b='http://127.0.0.1:5056'
 # 1. 安装 → PermissionRequired（示例插件声明了 network）
 curl.exe -s -F "file=@C:\Temp\pluginpkg\sample-1.0.0.zip" "$b/api/plugins/install"
 # 2. 授权 → Running
-curl.exe -s -X PUT -H "Content-Type: application/json" -d '{\"permissions\":[\"network\"]}' "$b/api/plugins/com.example.sample-platform/permissions"
+curl.exe -s -X POST -H "Content-Type: application/json" -d '{\"permissions\":[\"network\"]}' "$b/api/plugins/com.example.sample-platform/permissions"
 # 3. 配置校验：类型错误 / 未知字段都会被 400 拒绝
-curl.exe -s -X PUT -H "Content-Type: application/json" -d '{\"config\":{\"workspace\":123}}' "$b/api/plugins/com.example.sample-platform/config"
+curl.exe -s -X POST -H "Content-Type: application/json" -d '{\"config\":{\"workspace\":123}}' "$b/api/plugins/com.example.sample-platform/config"
 # 4. 升级 → active 切换，previous 保留
 curl.exe -s -F "file=@C:\Temp\pluginpkg\sample-1.0.1.zip" "$b/api/plugins/install"
 # 5. 回滚 → 1.0.1 → 1.0.0
@@ -243,7 +243,7 @@ curl.exe -s -X POST -H "Content-Type: application/json" -d '{\"enabled\":false}'
 # 7. 审计
 curl.exe -s "$b/api/plugins/com.example.sample-platform/audit?limit=10"
 # 8. 卸载
-curl.exe -s -X DELETE "$b/api/plugins/com.example.sample-platform"
+curl.exe -s -X POST "$b/api/plugins/com.example.sample-platform/delete"
 ```
 
 阶段 5 手工端到端（已实测通过，数据库真实落盘）：
@@ -257,15 +257,15 @@ curl.exe -s -X POST -H "Content-Type: application/json" -d "{\"capabilityId\":\"
 curl.exe -s -X POST -H "Content-Type: application/json" -d "{\"capabilityId\":\"platform.notes.sync\",\"knowledgeBaseId\":\"$kbA\",\"cursor\":\"restart\"}" "$b/api/plugins/com.example.sample-platform/sync"
 # 3. 全量重放：内容未变 → skipped=2，资料数仍是 2（幂等）
 # 4. 改配置 contentVersion=2 → 插件重启 → 全量重放 updated=2，资料 ID 不变
-curl.exe -s -X PUT -H "Content-Type: application/json" -d "{\"config\":{\"workspace\":\"team-alpha\",\"contentVersion\":\"2\"}}" "$b/api/plugins/com.example.sample-platform/config"
+curl.exe -s -X POST -H "Content-Type: application/json" -d "{\"config\":{\"workspace\":\"team-alpha\",\"contentVersion\":\"2\"}}" "$b/api/plugins/com.example.sample-platform/config"
 # 5. 撤回 note-1002 → retracted=1、skipped=1，资料被真删，映射留墓碑
-curl.exe -s -X PUT -H "Content-Type: application/json" -d "{\"config\":{\"workspace\":\"team-alpha\",\"contentVersion\":\"2\",\"retractNote\":\"note-1002\"}}" "$b/api/plugins/com.example.sample-platform/config"
+curl.exe -s -X POST -H "Content-Type: application/json" -d "{\"config\":{\"workspace\":\"team-alpha\",\"contentVersion\":\"2\",\"retractNote\":\"note-1002\"}}" "$b/api/plugins/com.example.sample-platform/config"
 curl.exe -s "$b/api/plugins/com.example.sample-platform/items"
 curl.exe -s "$b/api/plugins/com.example.sample-platform/sync-state"
 # 6. 越界写入：作用域只允许 B，却同步到 A → 403 且 code=-32003
-curl.exe -s -X PUT -H "Content-Type: application/json" -d "{\"allowedKnowledgeBaseIds\":[\"$kbB\"],\"maxDocuments\":0}" "$b/api/plugins/com.example.sample-platform/scope"
+curl.exe -s -X POST -H "Content-Type: application/json" -d "{\"allowedKnowledgeBaseIds\":[\"$kbB\"],\"maxDocuments\":0}" "$b/api/plugins/com.example.sample-platform/scope"
 # 7. 配额：maxDocuments=1 → created=1、quotaRejected=1、status=partial
-curl.exe -s -X PUT -H "Content-Type: application/json" -d "{\"allowedKnowledgeBaseIds\":[\"$kbB\"],\"maxDocuments\":1}" "$b/api/plugins/com.example.sample-platform/scope"
+curl.exe -s -X POST -H "Content-Type: application/json" -d "{\"allowedKnowledgeBaseIds\":[\"$kbB\"],\"maxDocuments\":1}" "$b/api/plugins/com.example.sample-platform/scope"
 ```
 
 ## 11. 平台条目映射与作用域（阶段 5）
@@ -372,9 +372,9 @@ Stage（只读校验，失败则插件继续正常服务）
 | 来源 | KeyId | 优先级 | 可否经接口删除 |
 | --- | --- | --- | --- |
 | `Plugins:TrustedPublisherKeys` | `config:{pluginId}` | **高**（运维可压过临时授权） | 否（400，请改配置文件） |
-| `plugin_trusted_keys` 表 | 任意字符串 | 低 | 是（`DELETE` → 204/404） |
+| `plugin_trusted_keys` 表 | 任意字符串 | 低 | 是（`POST .../delete` → 204/404） |
 
-- `PUT /api/plugins/trusted-keys/{keyId}` 写入后**立即 `ReloadAsync`**，新发布者的签名马上生效，无需重启。
+- `POST /api/plugins/trusted-keys/{keyId}` 写入后**立即 `ReloadAsync`**，新发布者的签名马上生效，无需重启。
 - 写入校验：`algorithm` 只能是 `ecdsa`/`rsa`；PEM 必须能被 `ImportFromPem` 解析；**含 `PRIVATE KEY` 的一律拒绝**——谁能写库谁就能自签，签名就失去意义。
 - 匹配规则：按域名段前缀，取最长匹配（`com.example` 覆盖 `com.example.notes`，不覆盖 `com.example2`）；大小写不敏感。
 - 指纹 = `SHA-256(规范化 PEM)` 前 16 位十六进制，用于人工核对，**不是**安全边界。
@@ -400,13 +400,13 @@ Stage（只读校验，失败则插件继续正常服务）
 | --- | --- | --- |
 | 卡片列表 | `GET /api/plugins` | 状态、版本、发布者、能力数、`missingPermissions`、`lastError`、`enabled` |
 | 安装 | `POST /api/plugins/install`（multipart） | 只接受 `.zip`；`warnings` 会单独弹一条提示（未签名的包会在这里告知） |
-| 概览 | `GET /api/plugins/{id}` | 健康、在途调用、排空、版本、目录、完整性、并发上限、能力清单；操作按钮：`restart`/`health`/`drain`/`rollback`/`DELETE` |
-| 配置 | `PUT /{id}/config` | 按 manifest 的 `config.schema` 渲染表单（string/integer/number/boolean/enum/string-array），schema 不可解析时退回原始 JSON；「清空配置」发 `{"config": null}` |
-| 授权 | `PUT /{id}/permissions` | 五个权限逐条勾选；未授权时插件停在 `PermissionRequired`，不会启动 |
-| 作用域 | `PUT /{id}/scope` | 知识库多选（全不选 = 不限制）+ `maxDocuments`（0 = 跟随全局） |
+| 概览 | `GET /api/plugins/{id}` | 健康、在途调用、排空、版本、目录、完整性、并发上限、能力清单；操作按钮：`restart`/`health`/`drain`/`rollback`/`delete` |
+| 配置 | `POST /{id}/config` | 按 manifest 的 `config.schema` 渲染表单（string/integer/number/boolean/enum/string-array），schema 不可解析时退回原始 JSON；「清空配置」发 `{"config": null}` |
+| 授权 | `POST /{id}/permissions` | 五个权限逐条勾选；未授权时插件停在 `PermissionRequired`，不会启动 |
+| 作用域 | `POST /{id}/scope` | 知识库多选（全不选 = 不限制）+ `maxDocuments`（0 = 跟随全局） |
 | 同步 | `POST /{id}/sync-async` + `GET /{id}/sync-state` | 选 `platform-connector` 能力与目标知识库；同步进任务队列，进度去「任务中心」看；下方表格展示每个 `(能力, 知识库)` 的游标与上次结果 |
 | 审计 | `GET /{id}/audit` | 时间线（安装/授权/配置/启动/同步/调用/回滚/卸载） |
-| 受信任公钥 | `GET/PUT/DELETE /api/plugins/trusted-keys` | 粘贴 PEM 新增（后端拒绝私钥）；`config:` 前缀的行不给删，提示去改 appsettings |
+| 受信任公钥 | `GET/POST /api/plugins/trusted-keys` | 粘贴 PEM 新增（后端拒绝私钥）；`config:` 前缀的行不给删，提示去改 appsettings |
 
 **`GET /api/plugins/{id}` 为界面补的字段**（原来只有 `status`，不足以渲染配置/作用域）：
 

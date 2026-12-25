@@ -28,7 +28,7 @@
 
 ## 2. 项目组成与目录结构
 
-解决方案 `MyFirstMafAgent.slnx` 包含三个 .NET 项目；Vue 前端与 Electron 壳是独立的 npm 工程，不在 `.slnx` 项目清单中。
+解决方案 `MyFirstMafAgent.slnx` 包含四个 .NET 项目；Vue 前端是独立 npm 工程，Tauri 壳是 Rust/Cargo 工程，均不在 `.slnx` 项目清单中。
 
 ```text
 MyFirstMafAgent/
@@ -55,7 +55,7 @@ MyFirstMafAgent/
 │  └─ Program.cs                        # 控制台入口：Build → Start → 打开浏览器
 ├─ MyFirstMafAgent.Plugins.Sdk/         # 插件 SDK：manifest 校验、SemVer、JSON-RPC 分帧、PluginServer
 ├─ samples/                             # 示例插件（com.example.sample-platform）
-├─ desktop-electron/                    # Electron 桌面壳：主进程 + preload + .NET API sidecar
+├─ desktop-tauri/                       # Tauri 2 桌面壳：Rust 主进程 + 本地反向代理 + .NET API sidecar
 ├─ MyFirstMafAgent.Api.Tests/           # xUnit 单元测试
 ├─ docs/                                # 开发者说明书、插件/MCP 指南、阶段执行口径
 ├─ assets/app.ico                       # 应用图标（exe / 窗口 / 安装包 / 快捷方式共用）
@@ -245,11 +245,11 @@ ASP.NET Core 10 Minimal API
 
 ### 4.1 资料上传与索引
 
-1. 前端将资料提交到 `POST /api/documents`；大文件通过 `POST /api/uploads` 创建会话，使用 `PUT /api/uploads/{uploadId}/chunks?offset={bytes}` 上传分块，再调用 `POST /api/uploads/{uploadId}/complete` 完成归档。
+1. 前端将资料提交到 `POST /api/documents`；大文件通过 `POST /api/uploads` 创建会话，使用 `POST /api/uploads/{uploadId}/chunks?offset={bytes}` 上传分块，再调用 `POST /api/uploads/{uploadId}/complete` 完成归档。
 2. API 校验扩展名、文件大小及知识库是否存在。默认普通文件上限为 50 MiB、视频上限为 5 GiB，分块默认 16 MiB；具体值由 `Storage` 配置控制。
 3. 原文件写入 `App_Data/uploads/{knowledgeBaseId}/` 下的随机文件名路径；数据库保存资料元数据、受控存储路径和处理状态。断点续传期间的数据写入暂存文件。
 4. 资料记录进入 `Queued` 状态。调度器（`JobScheduler`）的补投器每秒扫一遍排队资料，按幂等键 `document.ingest:{documentId}` 入队一条 `document.ingest` 任务；多个并发槽位并行领取执行，领取时把资料从 `Queued` 改为 `Processing` 并回写进度与阶段。API 重启时会把未完成的 `Processing` 项重新排队，并靠租约过期回收被中断的任务。
-5. 文本、Markdown 直接读取；HTML/HTM 使用 `HtmlTextExtractor` 抽取正文（标题层级、列表、表格单元格，不执行脚本、不加载外部资源），非 UTF-8 页面按 BOM 与 `<meta charset>` 解码（含 GBK/GB18030）；DOCX 使用 DocumentFormat.OpenXml；PDF 使用 PdfPig；图片由所选聊天模型生成可检索描述。
+5. 文本、Markdown 由 `PlainTextDecoder` 读取：按 BOM（UTF-8/UTF-16/UTF-32）、严格 UTF-8 校验、GB18030 回退自动识别编码；HTML/HTM 使用 `HtmlTextExtractor` 抽取正文（标题层级、列表、表格单元格，不执行脚本、不加载外部资源），非 UTF-8 页面按 BOM 与 `<meta charset>` 解码（含 GBK/GB18030）；DOCX 使用 DocumentFormat.OpenXml；PDF 使用 PdfPig；图片由所选聊天模型生成可检索描述。
 6. 视频由 FFmpeg 抽取单声道 16 kHz 音频，Whisper.net 生成带时间段的转写文本。关键帧分析可选，默认关闭；启用后按配置抽帧并调用支持图像输入的模型描述画面。视频摘要与转写内容进入后续索引流程。
 7. 文本按约 1,400 字符切片，并保留约 180 字符重叠；切片边界优先选择换行、句末标点或空格。
 8. 每个切片由本地 ONNX Embedding 模型生成向量，并写入 `kb_chunks`；全部完成后资料状态变为 `Ready`，失败时记录错误信息并标记为 `Failed`。
@@ -308,7 +308,7 @@ ASP.NET Core 10 Minimal API
 4. 设置页展示每个知识库的重建进度（`Building → Active`）；构建期间检索继续使用旧的活动索引。
 5. 构建完成后执行一致性检查与质量评测并原子切换；切换失败或一致性不通过时活动索引不受影响，可在回滚窗口内调用 rollback。
 
-也可以按知识库单独绑定：`PUT /api/knowledge-bases/{id}/model-binding`。
+也可以按知识库单独绑定：`POST /api/knowledge-bases/{id}/model-binding`。
 
 ### 4.6 Function Calling（工具调用）
 
@@ -528,7 +528,7 @@ Embedding 与聊天模型采用分离配置：切换本地/云端聊天模型不
 | --- | --- | --- |
 | `GET` | `/api/health` | 检查 API 与 PostgreSQL 连接。 |
 | `GET` / `POST` | `/api/knowledge-bases` | 列出/创建知识库。 |
-| `DELETE` | `/api/knowledge-bases/{knowledgeBaseId}` | 删除知识库及其全部从属数据（资料、切片、向量、笔记、专题、问答历史），并清理磁盘资料目录；默认知识库拒绝删除（409）。 |
+| `POST` | `/api/knowledge-bases/{knowledgeBaseId}` | 删除知识库及其全部从属数据（资料、切片、向量、笔记、专题、问答历史），并清理磁盘资料目录；默认知识库拒绝删除（409）。 |
 | `GET` | `/api/knowledge-bases/{knowledgeBaseId}/activity?days=30` | 活跃度报告：近 N 天按专题汇总的提问/笔记/资料计数、趋势、每日序列、未归类与口径提示（`days` 1–365，越界 400）。 |
 | `GET` | `/api/knowledge-bases/{knowledgeBaseId}/graph` | 知识图谱：资料/笔记/专题节点 + 专题归属、笔记引用、向量相似三类边 + 截断说明与口径提示（`maxNodes` 10–1000、`threshold` 0–1 不含端点、`maxNeighbors` 1–10，越界 400）。只用于展示，不参与检索。 |
 | `GET` | `/api/knowledge-bases/{knowledgeBaseId}/profile?days=30&rebuild=false` | 学习画像：从活跃度报告提炼出的专题角色、占比、趋势、未归类占比与人话总结。默认读当日快照，窗口不匹配或没有快照则现算（不落库）；`rebuild=true` 重建并落库（`days` 1–365，越界 400）。 |
@@ -550,42 +550,42 @@ Embedding 与聊天模型采用分离配置：切换本地/云端聊天模型不
 | `POST` | `/api/knowledge-bases/{id}/rollback` | 回滚到回滚窗口内的历史索引。 |
 | `GET` | `/api/knowledge-bases/{id}/retrieval-status` | 查看活动索引、模型与检查点状态。 |
 | `GET` | `/api/knowledge-bases/{id}/changelog?after=&limit=` | 查看 Outbox 变更事件与重放检查点。 |
-| `GET` / `PUT` | `/api/knowledge-bases/{id}/model-binding` | 读取/设置知识库的向量与摘要模型绑定。 |
+| `GET` / `POST` | `/api/knowledge-bases/{id}/model-binding` | 读取/设置知识库的向量与摘要模型绑定。 |
 | `GET` | `/api/documents/{documentId}/summary` | 读取资料最新摘要。 |
 | `POST` | `/api/documents/{documentId}/summary/regenerate` | 使用当前摘要模型重新生成摘要。 |
 | `GET` | `/api/documents?knowledgeBaseId={id}` | 查询资料列表及处理状态。 |
 | `GET` | `/api/documents/{documentId}` | 查询资料详情。 |
 | `POST` | `/api/documents` | 普通文件上传。 |
-| `POST` / `GET` / `PUT` | `/api/uploads...` | 创建、查询和分块上传续传会话并完成归档。 |
+| `GET` / `POST` | `/api/uploads...` | 创建、查询、分块上传（`POST .../chunks`）和完成归档。 |
 | `GET` | `/api/documents/{documentId}/download` | 下载原始文件（支持 Range 分段）。 |
 | `GET` | `/api/documents/{documentId}/content?offset=&length=` | 分页读取已解析原文，用于原文阅读器。 |
 | `POST` | `/api/documents/{documentId}/retry` | 重新解析 `Failed` 或 `Ready` 状态的资料。 |
-| `DELETE` | `/api/documents/{documentId}` | 删除资料及其分块，并清理本地原始文件。 |
+| `POST` | `/api/documents/{documentId}` | 删除资料及其分块，并清理本地原始文件。 |
 | `POST` | `/api/search` | 显式向量检索。 |
 | `POST` | `/api/chat` | 不创建会话的知识库问答。 |
 | `GET` / `POST` | `/api/knowledge-bases/{knowledgeBaseId}/sessions` | 列出/创建持久化问答会话。 |
 | `GET` / `POST` | `/api/knowledge-bases/{knowledgeBaseId}/sessions/{sessionId}/messages` / `.../chat` | 读取消息和在会话中继续问答。 |
-| `PUT` / `DELETE` | `/api/knowledge-bases/{knowledgeBaseId}/sessions/{sessionId}` | 重命名/删除会话。 |
+| `POST` | `/api/knowledge-bases/{knowledgeBaseId}/sessions/{sessionId}`（重命名）、`.../{sessionId}/delete`（删除） | 重命名/删除会话。 |
 | `POST` | `/api/knowledge-bases/{knowledgeBaseId}/sessions/batch-delete` | 批量删除会话，JSON 请求体为 `{"sessionIds":[...]}`，最多 100 条。 |
 | `GET` | `/api/knowledge-bases/{knowledgeBaseId}/sessions/{sessionId}/export` | 下载 Markdown 对话记录。 |
 | `GET` / `POST` | `/api/knowledge-bases/{knowledgeBaseId}/topics` | 列出/创建专题。 |
-| `PUT` / `DELETE` | `/api/knowledge-bases/{knowledgeBaseId}/topics/{topicId}` | 重命名/删除专题（删除时资料移回未分类）。 |
+| `POST` | `/api/knowledge-bases/{knowledgeBaseId}/topics/{topicId}`（重命名）、`.../{topicId}/delete`（删除） | 重命名/删除专题（删除时资料移回未分类）。 |
 | `GET` / `POST` | `/api/knowledge-bases/{knowledgeBaseId}/notes` | 列出（`query`/`category`/`documentId`/`topicId` 均下推到 SQL 过滤）/创建笔记。 |
-| `GET` / `PUT` / `DELETE` | `/api/knowledge-bases/{knowledgeBaseId}/notes/{noteId}` | 读取/更新/删除笔记。 |
+| `GET` / `POST` | `/api/knowledge-bases/{knowledgeBaseId}/notes/{noteId}`（读取/更新）、`.../{noteId}/delete`（删除） | 读取/更新/删除笔记。 |
 | `POST` | `/api/knowledge-bases/{knowledgeBaseId}/notes/{noteId}/pin` | 设置或取消笔记置顶。 |
 | `POST` | `/api/knowledge-bases/{knowledgeBaseId}/notes/export` | 批量导出笔记为一份 Markdown（`noteIds` 为空即全部）。 |
 | `GET` | `/api/knowledge-bases/{knowledgeBaseId}/package` | 导出知识库包（zip：`manifest.json` + 原始文件），统计在 `X-Package-*` 响应头。 |
 | `POST` | `/api/knowledge-bases/import` | 导入知识库包（multipart，字段名 `file`），一律新建知识库并重新排队解析；失败或零内容会回滚并返回 400。 |
-| `PUT` / `GET` | `/api/documents/{documentId}/topic` | 设置/读取资料所属专题。 |
-| `GET` / `PUT` | `/api/settings` | 读取/保存模型与学习偏好设置；密钥只返回掩码提示。 |
+| `POST` / `GET` | `/api/documents/{documentId}/topic` | 设置/读取资料所属专题。 |
+| `GET` / `POST` | `/api/settings` | 读取/保存模型与学习偏好设置；密钥只返回掩码提示。 |
 | `GET` / `POST` | `/api/study/checkins` | 读取学习打卡统计/记录今日打卡。 |
-| `DELETE` | `/api/study/checkins/today` | 撤销今日打卡。 |
-| `GET` / `PUT` | `/api/avatar` / `/api/avatar/profile` | 读取分身总览（完备度、记忆/洞察/会话计数、最近记忆与投喂流水）与保存基础画像。 |
+| `POST` | `/api/study/checkins/today` | 撤销今日打卡。 |
+| `GET` / `POST` | `/api/avatar` / `/api/avatar/profile` | 读取分身总览（完备度、记忆/洞察/会话计数、最近记忆与投喂流水）与保存基础画像。 |
 | `POST` / `GET` | `/api/avatar/feed` | 创建异步投喂任务（返回 `ingestionId`）/ 读取投喂流水。 |
 | `POST` | `/api/avatar/feed/upload` | 导入 `.txt/.md/.json/.log/.csv`（≤10 MB），按 `source_hash` 幂等排入整理队列。 |
-| `DELETE` | `/api/avatar/feed` | 清空投喂流水（记忆与洞察保留）。 |
+| `POST` | `/api/avatar/feed/clear` | 清空投喂流水（记忆与洞察保留）。 |
 | `GET` | `/api/avatar/memories` | 列出当前有效记忆；带 `query` 时走问题分类 + 多路混合检索。 |
-| `DELETE` | `/api/avatar/memories/{id}` | 删除单条记忆（同时删除其向量）。 |
+| `POST` | `/api/avatar/memories/{id}` | 删除单条记忆（同时删除其向量）。 |
 | `POST` | `/api/avatar/memories/reindex` | 重新向量化：`{ "all": false }` 只补待处理，`true` 全部重跑。 |
 | `POST` | `/api/avatar/memories/migrate` | 把旧版未整理的碎片排入同一异步整理队列。 |
 | `GET` | `/api/avatar/memories/{id}/evidence` | 查看某条记忆的原文证据。 |
@@ -595,22 +595,22 @@ Embedding 与聊天模型采用分离配置：切换本地/云端聊天模型不
 | `POST` / `GET` | `/api/avatar/feedback` | 提交/列出回答反馈（`like/unlike/correction/supplement`）。 |
 | `GET` | `/api/avatar/insights/candidates` | 列出待确认的人格候选版本。 |
 | `POST` | `/api/avatar/insights/candidates/{id}/confirm` | 确认候选，升级为稳定人格快照。 |
-| `GET` / `POST` | `/api/avatar/eval/cases` | 列出/新增固定评测题；`DELETE /api/avatar/eval/cases/{id}` 删除。 |
+| `GET` / `POST` | `/api/avatar/eval/cases` | 列出/新增固定评测题；`POST /api/avatar/eval/cases/{id}` 删除。 |
 | `POST` | `/api/avatar/eval/run` | 运行回归评测（`{ includeHidden, limit }`）。 |
 | `GET` | `/api/avatar/eval/runs` / `/api/avatar/eval/runs/{id}` | 查看评测批次与逐题结果。 |
 | `GET` / `POST` | `/api/avatar/fragments` | 兼容旧版：列出/投喂原始碎片。 |
 | `POST` | `/api/avatar/fragments/bulk` | 兼容旧版：批量投喂分段文本。 |
 | `POST` | `/api/avatar/fragments/upload` | 兼容旧版：上传文件并按段落切成多段碎片。 |
-| `DELETE` | `/api/avatar/fragments/{id}` | 删除单条原始碎片。 |
-| `GET` / `DELETE` | `/api/avatar/insights` | 列出或清空人格洞察（清空保留记忆）。 |
+| `POST` | `/api/avatar/fragments/{id}` | 删除单条原始碎片。 |
+| `GET` / `POST` | `/api/avatar/insights` | 列出或清空人格洞察（清空保留记忆）。 |
 | `POST` | `/api/avatar/digest` | 兼容旧版：分析未整理碎片，产出/更新人格洞察。 |
-| `GET` / `POST` | `/api/avatar/chat/sessions` | 列出/新建第一人称问答会话；`DELETE /api/avatar/chat/sessions/{id}` 删除会话。 |
+| `GET` / `POST` | `/api/avatar/chat/sessions` | 列出/新建第一人称问答会话；`POST /api/avatar/chat/sessions/{id}` 删除会话。 |
 | `GET` | `/api/avatar/chat/sessions/{id}/messages` | 读取会话消息与引用片段。 |
 | `POST` | `/api/avatar/chat` | 以“我”的身份回答（`{ sessionId, message }`，`sessionId` 为空时自动建会话）。 |
-| `GET` / `POST` | `/api/avatar/experiences` | 保留：列出/投喂经历；`DELETE /api/avatar/experiences/{id}` 删除。 |
-| `GET` / `POST` | `/api/avatar/behaviors` | 保留：列出（`days` 默认 30）/记录行为；`DELETE /api/avatar/behaviors/{id}` 删除。 |
-| `GET` / `POST` | `/api/avatar/relationships` | 保留：列出/新增关系人；`PUT`、`DELETE /api/avatar/relationships/{id}` 修改与删除。 |
-| `GET` / `POST` | `/api/avatar/simulations` | 保留：列出/发起未来轨迹推演；`GET`、`DELETE /api/avatar/simulations/{id}` 查看与删除。 |
+| `GET` / `POST` | `/api/avatar/experiences` | 保留：列出/投喂经历；`POST /api/avatar/experiences/{id}` 删除。 |
+| `GET` / `POST` | `/api/avatar/behaviors` | 保留：列出（`days` 默认 30）/记录行为；`POST /api/avatar/behaviors/{id}` 删除。 |
+| `GET` / `POST` | `/api/avatar/relationships` | 保留：列出/新增关系人；`POST /api/avatar/relationships/{id}` 修改，`POST /api/avatar/relationships/{id}/delete` 删除。 |
+| `GET` / `POST` | `/api/avatar/simulations` | 保留：列出/发起未来轨迹推演；`GET` 查看 `/{id}`，`POST /api/avatar/simulations/{id}` 删除。 |
 | `/api/companions/*` | — | 导入历史、查询/删除档案、生成画像、创建会话、读取消息和发送伴侣对话。 |
 | `GET` / `POST` | `/api/companions/{id}/index`、`/api/companions/{id}/reindex` | 查询「语义记忆」已索引条数 / 手动触发重建（`?limit=` 控制本批上限，导入后会后台自动跑一次）。 |
 
@@ -650,7 +650,7 @@ Embedding 与聊天模型采用分离配置：切换本地/云端聊天模型不
 | `Storage:MaxVideoFileSizeBytes` | 视频文件上限。 | 默认 5 GiB。 |
 | `Storage:MaxAudioFileSizeBytes` | 音频文件上限（语音消息/录音/播客）。 | 默认 300 MiB。音频单独一档，不跟普通文档共用 50 MiB，否则一条长语音就会被拒。 |
 | `Storage:UploadChunkSizeBytes` | 单个上传分块上限/默认分块大小。 | 默认 16 MiB。 |
-| `Media:FfmpegPath` | FFmpeg 可执行文件路径。 | **默认空 = 自动定位**：先找 `ExternalTools/ffmpeg/<rid>/`，再找旧版扁平布局，最后回落到 PATH 里的 `ffmpeg`（容器里用 apt 安装即可）。 |
+| `Media:FfmpegPath` | FFmpeg 可执行文件路径。 | **默认空 = 自动定位**：先找 `ExternalTools/ffmpeg/<rid>/`，再找旧版扁平布局，最后回落到 PATH 里的 `ffmpeg`（容器镜像已在 `/usr/local/bin` 提供静态 ffmpeg）。 |
 | `Media:WhisperModel` / `Media:WhisperModelPath` | Whisper 模型类型和缓存路径。 | 默认 Base；模型缺失时首次转写会尝试下载，也可在设置页导入本地模型。 |
 | `Media:AutoDownloadWhisperModel` | 缺模型时是否允许自动联网下载。 | 默认 `true`；离线部署设 `false`，缺模型会立刻报"去设置页导入"。 |
 | `Media:MaxWhisperModelBytes` | 导入/下载模型的体积上限。 | 默认 3 GiB（large-v3 量级），同时计入请求体上限。 |
@@ -707,7 +707,7 @@ npm run dev
 
 | 形态 | 项目 | 说明 |
 | --- | --- | --- |
-| 桌面版 | `desktop-electron/` + `MyFirstMafAgent.Api` | Electron 窗口 + 作为 sidecar 的 API 子进程（不再有 Photino / Velopack） |
+| 桌面版 | `desktop-tauri/` + `MyFirstMafAgent.Api` | Tauri 窗口 + 作为 sidecar 的 API 子进程（令牌经本地反向代理注入） |
 | 控制台版 | `MyFirstMafAgent.Api` | 启动本地 Kestrel，自动用默认浏览器打开界面 |
 
 一键发布（构建前端 → `dotnet publish` → 复制 `wwwroot` → 校验便携 PostgreSQL 目录/模型）：
@@ -716,7 +716,7 @@ npm run dev
 powershell -ExecutionPolicy Bypass -File scripts/Publish-Portable.ps1 -Target all
 ```
 
-`-Target desktop` 发布的是 **API 本体**到 `publish/desktop`，Electron 主进程从那里拉起 sidecar：
+`-Target desktop` 发布的是 **API 本体**到 `publish/desktop`，Tauri 壳从那里拉起 sidecar：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\Publish-Portable.ps1 -Target desktop -SkipFrontend
@@ -727,10 +727,10 @@ powershell -ExecutionPolicy Bypass -File scripts\Publish-Portable.ps1 -Target de
 | 目录 | 用途 |
 | --- | --- |
 | `publish/console/` | 控制台便携版（双击 `Zhijian.Api.exe`） |
-| `publish/desktop/` | Electron sidecar（`Zhijian.Api.exe` + `wwwroot` + `ExternalTools`） |
-| `publish/releases/` | electron-builder 产出的 NSIS 安装包（`Zhijian-<version>-setup.exe`；显示名「知间-本地知识库」） |
+| `publish/desktop/` | Tauri sidecar（`Zhijian.Api.exe` + `wwwroot` + `ExternalTools`） |
+| `publish/releases/` | Tauri NSIS 安装包（`Zhijian-<version>-setup.exe`；显示名「知间-本地知识库」）与 `latest.json` |
 
-Electron 调试用 `cd desktop-electron; npm install; npm start`（可用 `MAF_API_EXE` 指向已发布的 API）。打安装包：`cd desktop-electron; npm run dist:full`（等价于 `scripts\Build-ElectronInstaller.ps1`，会先发布 sidecar 再跑 electron-builder）。自动更新已接入（`desktop-electron/updater.js` + `electron-updater`），发布用 `npm run dist:publish`，详见 `docs/DEPLOYMENT.md` §7。
+Tauri 调试用 `cd desktop-tauri; npm install; npm run dev`（可用 `MAF_API_EXE` 指向已发布的 API）。打安装包：`scripts\Build-TauriInstaller.ps1`（会先发布 sidecar 再跑 `tauri build`）。自动更新由 `src/updater.rs` 实现（兼容 `latest.json` / `latest.yml`，可选 sha512 校验），详见 `docs/DEPLOYMENT.md` §7。
 
 ### 8.3.1 检索评估（可复跑基线）
 
@@ -779,7 +779,7 @@ powershell -ExecutionPolicy Bypass -File scripts\Download-ExternalTools.ps1 -Run
 ```
 
 ```bash
-# 容器（不含 Electron）：默认一体 —— API + 前端 + PostgreSQL 17 + pgvector 单容器
+# 容器（不含桌面壳）：默认一体 —— API + 前端 + PostgreSQL 17 + pgvector 单容器
 docker compose up -d --build
 
 # 外部库形态：api + db 两个容器
@@ -795,7 +795,7 @@ docker compose --profile external up -d --build
 发布要点：
 
 - 静态文件采用外置 `wwwroot`（发布脚本写入），不使用嵌入资源；不启用 AOT，因此不受嵌入文件提供程序限制。
-- 应用图标统一放在仓库根 `assets/app.ico`（ICO 格式，含 16/32/48/64/128/256 六种尺寸）：Electron 主进程用它作为窗口图标，打包器用它生成 exe 与快捷方式图标；前端 `public/favicon.ico` 是同一文件的副本。**替换图标：覆盖 `assets/app.ico` 并同步 `FrontEnd/myfist-agent/public/favicon.ico`，再重新发布即可。**
+- 应用图标统一放在仓库根 `assets/app.ico`（ICO 格式，含 16/32/48/64/128/256 六种尺寸）：`desktop-tauri/icons/` 是从它生成的多尺寸 PNG/ICO；前端 `public/favicon.ico` 是同一文件的副本。**替换图标：覆盖 `assets/app.ico` 并同步 `FrontEnd/myfist-agent/public/favicon.ico`，再重新发布即可。**
 - 桌面版窗口加载 `http://127.0.0.1:<端口>/`（默认 5056，被占用时回退随机端口），API 是独立子进程：令牌经环境变量传入、由主进程通过 `X-Api-Token` 请求头注入；退出时先 `POST /api/desktop/shutdown`，超时再强杀。主进程每 15 秒探活，连续 3 次失败会重新拉起后端并把窗口 `loadURL` 到新地址。
 - 便携库随 API 启动，退出时走 `pg_ctl stop -D <pgdata> -m fast -w -t 60` 优雅停止；异常退出后下次启动会读 `pgdata/postmaster.pid`，若那个 `postgres.exe` 还活着就直接复用它的端口，不再起第二个实例。
 - 便携库**就地**从发布目录的 `ExternalTools/pgSQL/<rid>/` 运行（不再复制到 `%LOCALAPPDATA%`），数据与日志写在 `%LOCALAPPDATA%\MyFirstMafAgentData` 下的 `pgdata`/`pglogs`：所以升级/卸载必须先把 `postgres.exe` 停掉，否则它占住安装目录——`Zhijian.Api.exe --stop-portable-postgres` 就是给安装器用的。
@@ -804,11 +804,11 @@ docker compose --profile external up -d --build
 - 自动选目录的**最后一档**是 `{程序目录}\App_Data\pgdata`（便携兜底）：用户目录整片不可写时才用，日志会打一条警告，因为覆盖安装/删除程序目录会连带数据。
 - 应用目录**可以**包含中文，但靠的是一层镜像，不是 `initdb` 天生支持：Windows 下 `initdb` 会把程序路径按 ANSI 代码页塞进启动 `postgres.exe` 的命令行，非 ASCII 目录会得到 `FATAL: invalid byte sequence for encoding "UTF8"`（实测：`C:\Word\通用文件服务\...` 下初始化必失败，同一份文件搬到 `C:\pgspike\pgsql` 立即成功）。所以当 `ExternalTools/pgSQL/<rid>/bin` 位于非 ASCII 路径时，`PortablePostgresHost.EnsureRunnableBinDirectoryAsync` 先把整棵树镜像到 `{便携根目录}\pgsql`（首次约 65 MB，之后靠 `VERSION.txt` 指纹判断是否最新，不再复制），再从镜像里跑 `initdb`/`pg_ctl`。**数据目录则必须是纯 ASCII**（`EnsureAsciiDataPath` 强制校验，否则直接报错并给出改法）：这一条同时解决了升级时 `postgres.exe` 锁住中文安装目录的问题。
 - 文件夹版应用目录需可写（会在其下创建 `App_Data`），不要放在 `Program Files`。
-- 应用未签名，Windows SmartScreen 首次运行会提示“未知发布者”；分发前建议配置代码签名（届时在 electron-builder 里配置）。
+- 应用未签名，Windows SmartScreen 首次运行会提示“未知发布者”；分发前建议配置代码签名（届时在 Tauri 打包配置里设置签名证书）。
 
 ## 9. 当前边界与运维注意事项
 
-- 当前无用户认证和授权，不能将默认配置视为多用户或公网部署方案；对外开放前需补充认证、授权、请求限流、HTTPS 和敏感配置管理。
+- 当前无多用户账号体系：桌面版靠一次性令牌；服务端部署首次使用 `Server:ApiToken` / `MAF_SERVER_TOKEN` 初始化单个管理员账号（昵称/账号/密码，PBKDF2 散列落库），之后网页使用账号密码登录并换取 12 小时 HttpOnly 会话 Cookie。不能将默认配置视为多用户方案；对外开放前仍需 TLS、请求限流与敏感配置管理。
 - 原始文件与数据库分开保存，数据库备份不包含上传文件。恢复时需要同时恢复数据库和 `App_Data`，并确保资料记录中的存储路径仍有效。
 - 选择在线聊天模型时，问题、检索片段、提示词及伴侣对话会发送给所配置的服务商；选择本地聊天端点时可避免此类云端调用。Embedding 始终在 API 进程本地运行。
 - 图片描述要求聊天模型支持视觉输入；**未配置视觉模型时图片依然会保存并直接显示缩略图**，只是内容变成一句兜底文本（`图片资料：xxx.png（未生成图片描述：视觉模型不可用）`）参与检索，不会整篇失败。视频转写依赖 FFmpeg；Whisper 模型（`ggml-base.bin`，约 141 MB）**不随安装包分发**，可在「设置 → 语音转写（Whisper）」里**导入本地 ggml 文件**或点「联网下载」，存在 `%LOCALAPPDATA%\MyFirstMafAgentData\models` 后无需重启即生效。离线部署建议把 `Media:AutoDownloadWhisperModel` 设为 `false`：缺模型时会立刻提示去哪里导入，而不是卡在下载上。转写完成后会尝试用聊天模型生成摘要，**未配置有效聊天端点时只丢摘要，转写内容仍会发布并可检索**。视频关键帧分析默认关闭，启用后还需视觉模型。音频（语音消息/录音）走同一条 FFmpeg + Whisper 链路（单声道 16 kHz），**没有语音内容时不会失败**，而是存成 `音频资料：xxx.mp3（未检测到语音内容）`；纯音乐、音效、表情包配套音频因此都能原样保存。
@@ -819,7 +819,7 @@ docker compose --profile external up -d --build
 - 分身是模仿而非本人：记忆不足时问答接口直接返回 400 提示先投喂，不会硬编回答；记忆、向量、洞察与会话均与知识库表完全隔离，不参与知识库检索，也不会被当作事实引用。若使用云端聊天模型或云端向量模型，投喂文本、记忆与人格洞察会发送给服务商；这些数据不属于医疗、法律或投资建议。
 - 便携数据库首次启动要 `initdb` 建一个全新的集群（`PostgreSQL 17.9` + `pgvector 0.8.7`），数据写入 `%LOCALAPPDATA%\MyFirstMafAgentData\pgdata`；几十秒量级，之后启动只等 `pg_ctl` 就绪。
 - 便携库的平台约束（都已进实现）：`pg_ctl` 的 stdout/stderr 不能重定向成管道（`postgres.exe` 继承写端，父进程等不到 EOF），所以输出落文件、`-l` 日志另用一个文件；不能以管理员权限运行（`initdb`/`postgres` 拒绝提权令牌）；端口被占时日志报 `Permission denied` 而不是 `address already in use`；- `ExternalTools/pgSQL` 必须整树分发（`bin`/`lib`/`share` 三块，只拷 exe 会 `0xC0000135`）。`PortablePostgres:RootDirectory` 可显式指定根目录；**数据目录必须是纯 ASCII**（`initdb` 在非 ASCII 数据目录下必失败），程序目录可以含中文但要靠上面的镜像。
-- 桌面版是 Electron 壳 + API 子进程，不再依赖 WebView2/Photino。启动诊断：Electron 侧写入 `%APPDATA%\myfirstmafagent-desktop\logs\electron-shell.log`（含 `starting API sidecar`、`API sidecar ready` 与 API 输出尾巴），后端写入 `%LOCALAPPDATA%\MyFirstMafAgentData\logs`。排查“窗口空白 / 白屏”时先看 sidecar 是否成功拉起、`/api/health` 是否 200。
+- 桌面版是 Tauri 壳 + API 子进程。启动诊断：壳日志写入 `%LOCALAPPDATA%\MyFirstMafAgentData\logs\tauri-shell.log`（含 `starting API sidecar`、`API ready at …`；API 的 stdout/stderr 在同目录 `api-console.log`）。排查“窗口空白 / 白屏”时先看 sidecar 是否成功拉起、`/api/health` 是否 200。
 - 安装包未做代码签名，SmartScreen 会提示未知发布者；正式分发前建议配置签名证书。
 
 ## 10. 测试与验证入口

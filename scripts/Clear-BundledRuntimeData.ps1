@@ -4,11 +4,11 @@
 
 .DESCRIPTION
     Publish-Portable.ps1 默认保留输出目录里的 App_Data，是为了控制台／服务器重新发布时
-    不丢 uploads、已安装插件与媒体文件。但 Electron 安装包是另一回事：
+    不丢 uploads、已安装插件与媒体文件。但 Tauri 安装包是另一回事：
 
-      · 桌面端运行时由 main.js 传 --desktop-data-root，数据落在
+      · 桌面端运行时由 backend.rs 传 --desktop-data-root，数据落在
         %LOCALAPPDATA%\MyFirstMafAgentData，发布目录里的 App_Data 根本不会被读取；
-      · electron-builder 的 extraResources 把 publish\desktop 原样拷进
+      · Tauri 的 bundle.resources 把 publish\desktop 原样拷进
         <安装目录>\resources\api，里面的 pgdata 会一起进安装包。
 
     实测（2026-11-29）：安装包内的 resources\api\App_Data\pgdata 有 52 MB、

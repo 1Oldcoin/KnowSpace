@@ -71,10 +71,14 @@ coverage/
 # 前端构建结果（发布时复制到 Kestrel 静态目录，属于生成物）
 MyFirstMafAgent.Api/wwwroot/
 
-# Electron 壳：依赖与打包生成物
-desktop-electron/node_modules/
-desktop-electron/dist/
-desktop-electron/out/
+# Tauri 壳：依赖与打包生成物
+desktop-tauri/node_modules/
+desktop-tauri/target/
+
+# 本地构建/验证临时目录
+.build-temp/
+.verify-tauri/
+.verify-pgtrim/
 
 # ---------------------------------------------------------------------------
 # 3. 运行时数据 / 本地数据库

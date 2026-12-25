@@ -17,11 +17,11 @@
     <!-- exe / 任务栏图标（共享 assets 目录） -->
     <ApplicationIcon>..\assets\app.ico</ApplicationIcon>
     <!--
-      版本号与 desktop-electron/package.json 保持一致，由 scripts/Check-VersionConsistency.ps1
+      版本号与 desktop-tauri/tauri.conf.json 保持一致，由 scripts/Check-VersionConsistency.ps1
       在 CI 里校验。后台程序集版本会被写进备份清单（appVersion）与 OpenAPI 文档，
       留默认的 1.0.0 会让「哪个版本导出的备份」无从判断。
     -->
-    <Version>1.0.5</Version>
+    <Version>1.0.6</Version>
   </PropertyGroup>
 
   <ItemGroup>

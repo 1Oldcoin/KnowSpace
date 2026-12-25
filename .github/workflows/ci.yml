@@ -91,11 +91,8 @@ jobs:
         run: npm run build
 
   desktop:
-    name: 桌面（更新器单测）
+    name: 桌面（Tauri 壳编译）
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: desktop-electron
     steps:
       - uses: actions/checkout@v4
         with:
@@ -105,10 +102,29 @@ jobs:
         with:
           node-version: '22.18.0'
           cache: npm
-          cache-dependency-path: desktop-electron/package-lock.json
+          cache-dependency-path: FrontEnd/myfist-agent/package-lock.json
 
-      - run: npm ci
-      - run: npm run test:updater
+      # Tauri 在编译期把 frontendDist 嵌进二进制，所以必须先构建前端。
+      - name: 构建前端（Tauri 需要 dist）
+        working-directory: FrontEnd/myfist-agent
+        run: |
+          npm ci
+          npm run build
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop-tauri
+
+      # bundle.resources 指向 publish\desktop；CI 不发布 sidecar，只放占位目录让配置可用。
+      - name: 占位 sidecar 资源目录
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force publish/desktop | Out-Null
+
+      - name: cargo check
+        working-directory: desktop-tauri
+        run: cargo check
 
   docs:
     name: 文档（链接检查）

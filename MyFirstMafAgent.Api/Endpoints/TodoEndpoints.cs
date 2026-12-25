@@ -29,11 +29,11 @@ public static class TodoEndpoints
             ApiResults.ExecuteAsync(async () =>
                 Results.Ok(await todos.CreateAsync(request.ToCommand(), cancellationToken))));
 
-        routes.MapPut("/{todoId:guid}", (Guid todoId, UpdateTodoRequest request, TodoService todos, CancellationToken cancellationToken) =>
+        routes.MapPost("/{todoId:guid}", (Guid todoId, UpdateTodoRequest request, TodoService todos, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
                 Results.Ok(await todos.UpdateAsync(todoId, request.ToCommand(), cancellationToken))));
 
-        routes.MapDelete("/{todoId:guid}", (Guid todoId, TodoService todos, CancellationToken cancellationToken) =>
+        routes.MapPost("/{todoId:guid}/delete", (Guid todoId, TodoService todos, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
             {
                 await todos.DeleteAsync(todoId, cancellationToken);

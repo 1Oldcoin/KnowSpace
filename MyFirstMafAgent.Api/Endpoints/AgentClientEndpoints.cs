@@ -143,7 +143,7 @@ public static class AgentClientEndpoints
                 : Results.BadRequest(new { errors = result.Errors });
         });
 
-        group.MapPut("/{id}", async (
+        group.MapPost("/{id}", async (
             string id,
             UpdateAgentClientRequest request,
             AgentClientService service,
@@ -182,7 +182,7 @@ public static class AgentClientEndpoints
                 : Results.BadRequest(new { errors = result.Errors });
         });
 
-        group.MapDelete("/{id}", async (
+        group.MapPost("/{id}/delete", async (
             string id,
             AgentClientService service,
             AgentRateLimiter limiter,

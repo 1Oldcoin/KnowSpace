@@ -4,7 +4,7 @@
 
 1. `ExternalTools/ffmpeg/{rid}/ffmpeg`（Windows 为 `ffmpeg.exe`）
 2. `ExternalTools/ffmpeg/ffmpeg`（Windows 为 `ffmpeg.exe`）← 旧版单平台布局
-3. PATH 里的 `ffmpeg`（**Docker 镜像推荐**：`apt-get install ffmpeg` 即可，不用随包分发）
+3. PATH 里的 `ffmpeg`（**Docker 镜像已内置**静态二进制 `/usr/local/bin/ffmpeg`，不用随包分发）
 
 > 只有处理**视频**资料时才需要 ffmpeg。纯文本/PDF/DOCX 知识库可以完全没有它。
 

@@ -4,7 +4,7 @@
     Measure cold-start latency of the published API sidecar.
 
 .DESCRIPTION
-    Starts Zhijian.Api.exe exactly the way the Electron shell does
+    Starts Zhijian.Api.exe exactly the way the Tauri shell does
     (random-ish loopback port, --desktop-ready-file, --no-browser), then records:
 
       t1 = process start -> ready file appears   (DB + schema + plugins + Kestrel done)

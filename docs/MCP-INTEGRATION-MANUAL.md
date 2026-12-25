@@ -449,7 +449,7 @@ Invoke-RestMethod -Method Post -ContentType 'application/json' `
 
 | 面 | 谁在用 | 凭据 |
 | --- | --- | --- |
-| `/api` | 桌面窗口里的前端 | 桌面一次性令牌 `X-Api-Token`（每次启动重新生成，不落盘） |
+| `/api` | 界面（桌面窗口 / 浏览器） | 桌面：一次性令牌 `X-Api-Token`（每次启动重新生成，不落盘）<br>服务端：首次用 `Server:ApiToken` / `MAF_SERVER_TOKEN` 初始化管理员账号，之后账号密码登录换取的 HttpOnly 会话 Cookie |
 | `/mcp` | 外部智能体 | 客户端密钥 `Authorization: Bearer ...` / `X-Api-Key: ...`（长期有效，可轮换） |
 | 静态资源 | 浏览器 | 无 |
 
@@ -596,9 +596,9 @@ curl.exe -s http://127.0.0.1:5056/api/agent-clients/catalog
 | GET | `/api/agent-clients/{id}` | 单个客户端 |
 | GET | `/api/agent-clients/calls?clientId=&limit=` | 调用审计（时间倒序） |
 | POST | `/api/agent-clients` | 新建，返回明文密钥**一次** |
-| PUT | `/api/agent-clients/{id}` | 改能力 / 白名单 / 额度 / 启停 |
+| POST | `/api/agent-clients/{id}` | 改能力 / 白名单 / 额度 / 启停 |
 | POST | `/api/agent-clients/{id}/rotate` | 轮换密钥（旧密钥立即失效） |
-| DELETE | `/api/agent-clients/{id}` | 删除（审计历史保留） |
+| POST | `/api/agent-clients/{id}/delete` | 删除（审计历史保留） |
 
 ## 2.7 服务端配置
 

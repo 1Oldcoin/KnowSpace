@@ -1,10 +1,11 @@
 # 知间（Zhijian）— Linux 交付包
 
 > **只有一份 Linux 产物。** 前端是 Vue 构建出的静态文件（`wwwroot/`），由 API 进程自己托管。
-> 但 `/api` 需要 `X-Api-Token`，而裸浏览器里没有任何地方注入它 —— **部署完直接打开浏览器只会看到一片 401**，
-> 这是预期行为，不是装错了。Linux 交付的真正用途是让本地 Agent 通过 `/mcp` 连上来；
-> 真要界面，得配反代注入令牌（`docs/CLOUD-DEPLOYMENT.md` §3.1）或走 SSH 隧道 + 桌面形态（§3.7.1）。
-> Electron 桌面壳只服务 Windows 安装包（见文末）。
+> 配置 `MAF_SERVER_TOKEN`（或 `Server:ApiToken`）后，浏览器首次打开页面会先要求输入该密钥以初始化管理员账号
+> （注册昵称、账号、密码），完成后自动进入界面；后续登录使用账号密码，密钥不再用于网页直接登录。
+> 桌面客户端由本地代理注入一次性令牌，不出现登录页。
+> 也可以继续用反向代理注入 `X-Api-Token`（`docs/CLOUD-DEPLOYMENT.md` §3.1）或用 SSH 隧道（§3.7.1）。
+> Tauri 桌面壳当前只服务 Windows 安装包（见文末）。
 
 ---
 
@@ -71,9 +72,9 @@ docker compose ps           # 等到 app 变成 healthy（首次约 1~2 分钟�
 
 容器起来后 `curl -s http://127.0.0.1:5056/api/health` 应返回 `{"status":"ok",...}`。
 
-> ⚠️ **不要期待浏览器界面**：`/api` 需要 `X-Api-Token`，浏览器里没人注入它，打开页面会看到
-> 一片 401。容器版的实际用途是跑 MCP 服务端 + curl 管理；要界面请看
-> `docs/CLOUD-DEPLOYMENT.md` §3.1（反代注入令牌）或 §3.7.1（SSH 隧道 + 桌面形态）。
+> ✅ **浏览器界面**：配置 `MAF_SERVER_TOKEN` 后，首次打开页面用该密钥初始化管理员账号（昵称/账号/密码），之后使用账号密码登录；
+> 也可继续用 `curl`（`X-Api-Token`）或反向代理注入。公网部署请先按
+> `docs/CLOUD-DEPLOYMENT.md` §3.3 配好 TLS。
 
 自检：
 
@@ -188,18 +189,16 @@ ConnectionStrings__KnowledgeBase=Host=pg.example.com;Port=5432;Database=zhijian;
 
 ---
 
-## 关于 Electron（Windows 桌面版）
+## 关于桌面版（Windows / Tauri 2）
 
-`desktop-electron/` 那套**只在 Windows 上有意义**，且配的是 NSIS 安装包（`win: target: nsis`）。
-Linux 上没有对应产物。（注意：这不代表 Linux 上浏览器就能直接用界面 —— 令牌仍需要一个注入点，
-见前面的警告。）
+`desktop-tauri/` 当前**只配了 Windows 的 NSIS 安装包**（`bundle.targets: ["nsis"]`）。
+Linux 上没有对应产物。浏览器界面首次用 `MAF_SERVER_TOKEN` 初始化管理员账号，之后账号密码登录即可使用，不需要桌面壳。
 
-如果以后确实想要"Linux 桌面应用"（双击图标、独立窗口、托盘），那要另做
-`electron-builder` 的 `linux:` target（AppImage/deb），需要处理：
+如果以后确实想要"Linux 桌面应用"（双击图标、独立窗口、托盘），需要在 `tauri.conf.json` 与
+CI 里增加 `deb`/`appimage` target，并处理：
 
-- Electron 的 Linux 依赖（libnss3、libgbm 等）
-- 沙箱（`chrome-sandbox` 需要 `setuid root` 或 `--no-sandbox`）
-- 把后端 sidecar 从 `win-x64` 换成 `linux-x64` 并塞进 `extraResources`
-- 自动更新的 Linux 形态（AppImage 的 `latest-linux.yml`）
+- WebKitGTK 运行库（`libwebkit2gtk-4.1-0`、`libgtk-3-0` 等），各发行版包名不同
+- 把后端 sidecar 从 `win-x64` 换成 `linux-x64` 并重新映射 `bundle.resources`
+- 自动更新的 Linux 形态（Tauri updater 的对应平台条目）
 
 这是独立的一件事，不是"打另一个包"。

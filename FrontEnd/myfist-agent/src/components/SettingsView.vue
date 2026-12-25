@@ -226,7 +226,7 @@ async function removeWhisper() {
 }
 
 // ── 桌面版自动更新（P0-3）────────────────────────────────────────────────
-// 只有 Electron 壳里才注入 window.desktopHost；在浏览器里打开时整块不渲染。
+// 只有桌面壳（Tauri）里才注入 window.desktopHost；在浏览器里打开时整块不渲染。
 // 状态由主进程推送（检查中 / 发现新版本 / 下载中 / 可安装 / 已是最新 / 出错）。
 interface DesktopUpdateState {
   phase: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'up-to-date' | 'error' | 'disabled'
@@ -1002,7 +1002,7 @@ const whisperReady = computed(() => whisperStatus.value?.exists === true)
           </div>
           <div class="settings-endpoint-grid">
             <label class="settings-field"><span>更新状态</span><input :value="updateLabel" readonly /></label>
-            <label class="settings-field"><span>Electron</span><input :value="electronVersion || '—'" readonly /></label>
+            <label class="settings-field"><span>桌面壳</span><input :value="electronVersion || '—'" readonly /></label>
           </div>
           <div class="settings-whisper-actions">
             <button v-if="updateState?.phase === 'available'" class="button button-soft settings-inline-action" :disabled="updateBusy" @click="downloadDesktopUpdate">

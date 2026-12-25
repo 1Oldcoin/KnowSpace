@@ -21,25 +21,25 @@ npm run dev
 - `GET /api/health`：显示后端连接状态。
 - `GET /api/knowledge-bases`、`POST /api/knowledge-bases`：查询和创建知识库。
 - `GET /api/documents`、`GET /api/documents/{id}`：查询资料、摘要和处理进度。
-- `POST /api/documents`：兼容的小文件上传；大文件使用 `/api/uploads` 创建可续传会话、`PUT /api/uploads/{id}/chunks?offset={bytes}` 上传分块、`POST /api/uploads/{id}/complete` 完成上传。
+- `POST /api/documents`：兼容的小文件上传；大文件使用 `/api/uploads` 创建可续传会话、`POST /api/uploads/{id}/chunks?offset={bytes}` 上传分块、`POST /api/uploads/{id}/complete` 完成上传。
 - 支持格式：PDF、DOCX、TXT、MD、HTML/HTM、PNG/JPG/JPEG/WEBP/GIF 和 MP4/MOV/MKV/WEBM/AVI。HTML/HTM 由 API 抽取正文（标题、列表、表格）后再切分并写入向量索引；前端会把 HTML 资料单独标记为“网页”。
 - `POST /api/documents/{id}/retry`：重新解析 `Failed` 或 `Ready` 状态的资料。
 - `GET /api/documents/{id}/download`：下载原始文件。
-- `DELETE /api/documents/{id}`：删除资料、其分块并清理本地原始文件。
+- `POST /api/documents/{id}`：删除资料、其分块并清理本地原始文件。
 - `POST /api/search`、`POST /api/chat`：pgvector 检索与带引用知识库问答。两个问答接口都接受可选的单轮工具开关 `enableToolCalling` / `enableWebSearch` / `enableFileAccess`（不传则沿用设置页偏好）。
 - “AI 知识问答”页底部有工具开关：关闭总开关时只用知识库资料回答；开启后可再单独选择联网搜索与本地文件检索。选择结果保存在浏览器本地。
 - `/api/knowledge-bases/{knowledgeBaseId}/sessions`：`GET` 列出历史、`POST` 新建会话；`GET /{sessionId}/messages` 读取消息，`POST /{sessionId}/chat` 继续对话。
-- `PUT /api/knowledge-bases/{knowledgeBaseId}/sessions/{sessionId}`：重命名会话。
-- `DELETE /api/knowledge-bases/{knowledgeBaseId}/sessions/{sessionId}`：删除会话及其消息。
+- `POST /api/knowledge-bases/{knowledgeBaseId}/sessions/{sessionId}`：重命名会话。
+- `POST /api/knowledge-bases/{knowledgeBaseId}/sessions/{sessionId}/delete`：删除会话及其消息。
 - `POST /api/knowledge-bases/{knowledgeBaseId}/sessions/batch-delete`：批量删除（JSON：`{"sessionIds":["..."]}`，单次最多 100 条）。
 - `GET /api/knowledge-bases/{knowledgeBaseId}/sessions/{sessionId}/export`：下载 Markdown 对话记录。
 - 侧栏「问答历史」的界面动作：单条 `⋯` 菜单（重命名/导出/删除）与「管理」模式（勾选、全选、批量删除）。两者共用同一套 emit，避免出现「菜单能删、批量不能删」的两套语义。
-- `/api/knowledge-bases/{knowledgeBaseId}/topics`：`GET` 列出专题（含资料数量）、`POST` 创建专题；`PUT` / `DELETE /{topicId}` 重命名或删除专题。
-- `PUT /api/documents/{documentId}/topic`：把资料移入专题或移回未分类。
+- `/api/knowledge-bases/{knowledgeBaseId}/topics`：`GET` 列出专题（含资料数量）、`POST` 创建专题；`POST /{topicId}` 重命名、`POST /{topicId}/delete` 删除。
+- `POST /api/documents/{documentId}/topic`：把资料移入专题或移回未分类。
 - `GET /api/documents/{documentId}/content?offset=&length=`：分页读取已解析原文，供原文阅读器使用。
-- `/api/knowledge-bases/{knowledgeBaseId}/notes`：`GET` 列出（支持 `query`、`category`）、`POST` 新建笔记；`GET/PUT/DELETE /{noteId}` 读取、更新、删除；`POST /{noteId}/pin` 置顶切换。
-- `GET` / `PUT /api/settings`：读取/保存聊天模型、显示名称和每日学习目标；API Key 仅返回掩码提示，保存后立即生效。
-- `GET` / `POST /api/study/checkins`：读取连续学习、累计天数和本周节奏；记录/更新今日学习时长与备注。`DELETE /api/study/checkins/today` 可撤销今日打卡。
+- `/api/knowledge-bases/{knowledgeBaseId}/notes`：`GET` 列出（支持 `query`、`category`）、`POST` 新建笔记；`GET/POST /{noteId}` 读取、更新，`POST /{noteId}/delete` 删除；`POST /{noteId}/pin` 置顶切换。
+- `GET` / `POST /api/settings`：读取/保存聊天模型、显示名称和每日学习目标；API Key 仅返回掩码提示，保存后立即生效。
+- `GET` / `POST /api/study/checkins`：读取连续学习、累计天数和本周节奏；记录/更新今日学习时长与备注。`POST /api/study/checkins/today` 可撤销今日打卡。
 - `GET /api/study/checkins/range?from=YYYY-MM-DD&to=YYYY-MM-DD`：日历弹窗用。只返回区间内**确实有打卡**的日期（不补零），跨度上限 400 天；不传参默认当月。
 - `/api/companions/*`：导入聊天记录、生成人物风格画像、保存陪伴会话与消息。
 

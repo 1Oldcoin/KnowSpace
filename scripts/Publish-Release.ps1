@@ -3,9 +3,10 @@
     Publish the built desktop installer to GitHub Releases (the auto-update feed).
 
 .DESCRIPTION
-    electron-updater reads the newest non-prerelease release and its `latest.yml`,
-    then downloads the installer asset named inside it. This script only needs the
-    REST API, so no `gh` CLI and no `electron-builder --publish` are required.
+    The desktop shell reads the newest non-prerelease release and its `latest.json`
+    (or the legacy `latest.yml` feed), then downloads the installer asset named
+    inside it. This script only needs the REST API, so no `gh` CLI and no extra
+    publish step are required.
 
     Token resolution order:
       1. $env:GH_TOKEN / $env:GITHUB_TOKEN
@@ -13,15 +14,15 @@
          (`git credential fill`) -- this is what the interactive push already used,
          so it always works on a machine that can `git push` to the repo.
 
-    Assets uploaded: latest.yml plus every *.exe / *.blockmap in the release folder.
-    Re-running for an existing tag appends/replaces the same-named assets, so the
-    script is safe to re-run after a failed upload.
+    Assets uploaded: latest.json (or latest.yml) plus every *.exe / *.blockmap and
+    Linux *.tar.gz in the release folder. Re-running for an existing tag
+    appends/replaces the same-named assets, so it is safe to retry after a failure.
 
 .PARAMETER Version
     Release version, e.g. 1.0.1. Becomes tag v1.0.1 and release name.
 
 .PARAMETER ReleasesDir
-    Folder holding the electron-builder output. Default: <repo>\publish\releases.
+    Folder holding the installer output. Default: <repo>\publish\releases.
 
 .PARAMETER Notes
     Markdown body for the release. Default: a one-line auto message.
@@ -78,26 +79,25 @@ $headers = @{
 if (-not (Test-Path $ReleasesDir)) { throw "Missing release folder: $ReleasesDir" }
 
 $installer = Get-ChildItem $ReleasesDir -Filter '*.exe' -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-$latest = Get-ChildItem $ReleasesDir -Filter 'latest.yml' -File | Select-Object -First 1
-if (-not $installer) { throw "No installer (*.exe) in $ReleasesDir. Build it first (scripts\Build-ElectronInstaller.ps1)." }
-if (-not $latest) { throw "No latest.yml in $ReleasesDir. It must come from the same electron-builder run." }
+$latest = Get-ChildItem $ReleasesDir -Filter 'latest.json' -File | Select-Object -First 1
+if (-not $latest) { $latest = Get-ChildItem $ReleasesDir -Filter 'latest.yml' -File | Select-Object -First 1 }
+if (-not $installer) { throw "No installer (*.exe) in $ReleasesDir. Run scripts\Build-TauriInstaller.ps1 first." }
+if (-not $latest) { throw "No latest.json / latest.yml in $ReleasesDir. It must come from the same build." }
 
-# latest.yml must describe the installer we actually ship, otherwise the client
-# downloads a file whose hash does not match and every update fails at install time.
-$ymlText = Get-Content $latest.FullName -Raw
-if ($ymlText -notmatch [regex]::Escape($installer.Name)) {
-    throw "latest.yml does not reference $($installer.Name). Re-run electron-builder."
+# The feed descriptor must describe the installer we actually ship, otherwise the
+# client downloads a file whose hash does not match and every update fails.
+$feedText = Get-Content $latest.FullName -Raw
+if ($feedText -notmatch [regex]::Escape($installer.Name)) {
+    throw "$($latest.Name) does not reference $($installer.Name). Re-run Build-TauriInstaller.ps1."
 }
-if ($ymlText -notmatch [regex]::Escape("version: $Version")) {
-    throw "latest.yml version does not match -Version $Version. Bump package.json and rebuild."
+if ($feedText -notmatch [regex]::Escape($Version)) {
+    throw "$($latest.Name) version does not match -Version $Version. Bump tauri.conf.json and rebuild."
 }
 
 # Get-ChildItem -Include only matches when the path itself has a wildcard, so the
-# assets are collected explicitly: latest.yml + the installer + its blockmap,
-# plus the non-Windows deliverables (Linux tar.gz + Docker build context). Those
-# are NOT auto-update feed files -- they ride along so all three platforms are
-# downloadable from the same release. latest.yml stays the only feed descriptor,
-# so electron-updater ignores the tarballs.
+# assets are collected explicitly: the feed descriptor + the installer + blockmap,
+# plus the non-Windows deliverables (Linux tar.gz). Those are NOT auto-update feed
+# files -- they ride along so all platforms are downloadable from one release.
 $assets = @($latest.FullName, $installer.FullName)
 $assets += @(Get-ChildItem -Path $ReleasesDir -Filter '*.blockmap' -File | ForEach-Object { $_.FullName })
 $assets += @(Get-ChildItem -Path $ReleasesDir -Filter '*.tar.gz' -File | ForEach-Object { $_.FullName })

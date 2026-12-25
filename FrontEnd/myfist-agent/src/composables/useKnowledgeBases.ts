@@ -50,15 +50,22 @@ export function useKnowledgeBases(options: { navigateToMaterials: () => void }) 
     topicRemovedHandlers.push(handler)
   }
 
-  async function loadKnowledgeBases() {
+  /**
+   * 读取知识库列表并切到上次使用的库。
+   *
+   * @returns 是否成功拿到列表；失败时由调用方决定要不要在恢复在线后重试。
+   */
+  async function loadKnowledgeBases(): Promise<boolean> {
     try {
       knowledgeBases.value = await listKnowledgeBases()
       const savedId = window.localStorage.getItem(ACTIVE_KB_STORAGE_KEY)
       const selected = knowledgeBases.value.find(item => item.id === savedId) ?? knowledgeBases.value[0]
       if (selected) await changeKnowledgeBase(selected.id)
+      return true
     } catch (error) {
       markApiOffline()
       showToast(error instanceof Error ? error.message : '无法读取知识库。')
+      return false
     }
   }
 
@@ -204,7 +211,12 @@ export function useKnowledgeBases(options: { navigateToMaterials: () => void }) 
 
     try {
       const knowledgeBase = await createKnowledgeBaseApi(name)
-      knowledgeBases.value = [...knowledgeBases.value, knowledgeBase]
+      // 以服务端列表为准：只往本地数组里追加会让「首屏没读到列表」的会话永远只剩新建的这一个。
+      try {
+        knowledgeBases.value = await listKnowledgeBases()
+      } catch {
+        knowledgeBases.value = [...knowledgeBases.value, knowledgeBase]
+      }
       await changeKnowledgeBase(knowledgeBase.id)
       showToast(`已创建并切换到“${knowledgeBase.name}”。`)
     } catch (error) {

@@ -162,7 +162,7 @@ export async function createAgentClient(payload: AgentClientPayload): Promise<Ag
 
 export async function updateAgentClient(id: string, payload: AgentClientPayload): Promise<AgentClientRecord> {
   return await request<AgentClientRecord>(`/api/agent-clients/${encodeURIComponent(id)}`, {
-    method: 'PUT',
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   })
@@ -176,7 +176,7 @@ export async function rotateAgentClientKey(id: string): Promise<AgentClientMutat
 }
 
 export async function deleteAgentClient(id: string): Promise<void> {
-  await requestVoid(`/api/agent-clients/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  await requestVoid(`/api/agent-clients/${encodeURIComponent(id)}/delete`, { method: 'POST' })
 }
 
 /** 一条 MCP 调用审计（不含请求正文与参数值）。 */

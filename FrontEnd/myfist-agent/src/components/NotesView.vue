@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { Component } from 'vue'
 import { ArrowRight, Bold, BookOpen, Clock3, Code2, Download, Eye, Feather, Heading2, Italic, Link2, List, ListOrdered, LoaderCircle, Minus, NotebookPen, Pencil, PenLine, Pin, PinOff, Plus, Quote, Search, Sparkles, Strikethrough, Table, Trash2, X } from 'lucide-vue-next'
 import type { NoteDraft, NoteItem, NoteSourceItem } from '../types'
@@ -93,16 +93,88 @@ const titleInput = ref<HTMLInputElement>()
 const contentInput = ref<HTMLTextAreaElement | null>(null)
 const colors = ['lilac', 'mint', 'peach', 'blue', 'rose', 'sage']
 const categorySuggestions = ['灵感随记', '读书摘录', '课程复盘', '资料摘录', '待整理']
+/** 编辑器面板 DOM：焦点陷阱与背景点击拦截都依赖它。 */
+const editorPanel = ref<HTMLElement | null>(null)
+/** 打开编辑器前的焦点元素，关闭后归还焦点。 */
+let editorReturnFocus: HTMLElement | null = null
+/** 打开编辑器前的 body 溢出样式，关闭时原样恢复。 */
+let editorBodyOverflow = ''
 
 function emptyDraft(): NoteDraft {
   return { title: '', content: '', category: '灵感随记', color: 'lilac', tags: [], topicId: null }
 }
 
+/** 打开模态框期间禁止背景滚动。 */
+function lockEditorScroll() {
+  editorBodyOverflow = document.body.style.overflow
+  document.body.style.overflow = 'hidden'
+}
+
+/** 关闭模态框后恢复背景滚动。 */
+function unlockEditorScroll() {
+  document.body.style.overflow = editorBodyOverflow
+}
+
+/** 收集编辑器内当前可见且可聚焦的控件，用于 Tab 循环。 */
+function editorFocusableElements(): HTMLElement[] {
+  const panel = editorPanel.value
+  if (!panel) return []
+  return Array.from(panel.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])'))
+    .filter(element => !element.hasAttribute('disabled') && element.tabIndex >= 0 && element.offsetParent !== null)
+}
+
+/** 模态键盘处理：Esc 关闭，Tab 在编辑器内循环，不允许焦点逃到背景页面。 */
+function onEditorKeydown(event: KeyboardEvent) {
+  if (event.isComposing) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    closeEditor()
+    return
+  }
+  if (event.key !== 'Tab') return
+
+  const items = editorFocusableElements()
+  if (items.length === 0) {
+    event.preventDefault()
+    return
+  }
+
+  const first = items[0]
+  const last = items[items.length - 1]
+  if (!first || !last) return
+  const active = document.activeElement
+  const inside = active !== null && editorPanel.value?.contains(active) === true
+  if (event.shiftKey) {
+    if (active === first || !inside) {
+      event.preventDefault()
+      last.focus()
+    }
+  } else if (active === last || !inside) {
+    event.preventDefault()
+    first.focus()
+  }
+}
+
 const tagInput = ref('')
 watch(isEditorOpen, async (open) => {
-  if (!open) return
+  if (!open) {
+    document.removeEventListener('keydown', onEditorKeydown, true)
+    unlockEditorScroll()
+    editorReturnFocus?.focus()
+    editorReturnFocus = null
+    return
+  }
+  editorReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  lockEditorScroll()
+  document.addEventListener('keydown', onEditorKeydown, true)
   await nextTick()
   titleInput.value?.focus()
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onEditorKeydown, true)
+  if (isEditorOpen.value) unlockEditorScroll()
 })
 
 function openCreate() {
@@ -442,8 +514,8 @@ function exportMarkdown() {
   </div>
 
   <Teleport to="body">
-    <div v-if="isEditorOpen" class="modal-scrim" @click.self="closeEditor">
-      <section class="note-editor" role="dialog" aria-modal="true" aria-label="编辑笔记">
+    <div v-if="isEditorOpen" class="modal-scrim note-editor-scrim" @mousedown.self.prevent>
+      <section ref="editorPanel" class="note-editor" role="dialog" aria-modal="true" aria-label="编辑笔记" tabindex="-1">
         <header class="note-editor-head">
           <span class="settings-icon"><NotebookPen :size="18" /></span>
           <div><h2>{{ editingId ? '编辑笔记' : '写一篇笔记' }}</h2><p>内容会保存到本机知识库，可随时回来补充。</p></div>

@@ -51,6 +51,7 @@ public static class DatabaseInitializer
             await Step("topic repository", () => app.Services.GetRequiredService<SqlSugarTopicRepository>().InitializeAsync(cancellationToken, ensureSchema: !schemaUpToDate));
             await Step("note repository", () => app.Services.GetRequiredService<SqlSugarNoteRepository>().InitializeAsync(cancellationToken, ensureSchema: !schemaUpToDate));
             await Step("study repository", () => app.Services.GetRequiredService<SqlSugarStudyRepository>().InitializeAsync(cancellationToken, ensureSchema: !schemaUpToDate));
+            await Step("admin account repository", () => app.Services.GetRequiredService<SqlSugarAdminAccountRepository>().InitializeAsync(cancellationToken, ensureSchema: !schemaUpToDate));
             await Step("avatar repository", () => app.Services.GetRequiredService<SqlSugarAvatarRepository>().InitializeAsync(cancellationToken, ensureSchema: !schemaUpToDate));
 
             // 外部智能体客户端与 MCP 调用审计。

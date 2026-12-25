@@ -1,8 +1,10 @@
 ﻿<script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Bell, CircleHelp, Search, Sparkles, X } from 'lucide-vue-next'
-import { getAppSettings, saveAppSettings } from './services/api'
+import { Bell, CircleHelp, LogOut, Search, Sparkles, X } from 'lucide-vue-next'
+import { getAppSettings, saveAppSettings, webLogout } from './services/api'
 import type { AppSettings, SaveSettingsPayload } from './services/api'
+import { confirmAction } from './services/dialog'
+import { adminNickname, authNotice, authPhase, webSessionActive } from './services/authState'
 import AssistantView from './components/AssistantView.vue'
 import AvatarView from './components/AvatarView.vue'
 import CompanionView from './components/CompanionView.vue'
@@ -146,10 +148,22 @@ const {
 const { studySummary, loadStudySummary, recordCheckin } = useStudy()
 
 const pageTitle = computed(() => ({ overview: '总览', materials: '我的资料', notes: '学习笔记', graph: '知识图谱', assistant: 'AI 知识问答', companions: 'AI 伴侣', avatar: '我的分身', topics: '我的专题', todos: '待办提醒', jobs: '任务中心', plugins: '插件', mcp: '接入的 AI 工具', settings: '设置' })[currentView.value])
-const displayName = computed(() => appSettings.value?.preferences.displayName || 'Lin')
+const displayName = computed(() => {
+  const configured = appSettings.value?.preferences.displayName?.trim()
+  // 网页端注册的管理员昵称作为默认显示名；用户在设置页改成其它名称后以设置为准。
+  if (configured && configured !== 'Lin') return configured
+  return adminNickname.value || configured || 'Lin'
+})
 const dailyGoalMinutes = computed(() => appSettings.value?.preferences.dailyGoalMinutes ?? 60)
 
 let stopHealthPolling: (() => void) | undefined
+/** 首屏知识库列表是否已成功读到；失败时留给恢复在线的补拉。 */
+let knowledgeBasesLoaded = false
+
+/** 读一次知识库列表并记录成败。 */
+async function loadKnowledgeBasesOnce() {
+  knowledgeBasesLoaded = await loadKnowledgeBases()
+}
 /**
  * 托盘/通知卡片把窗口叫起来时会带一个视图名（目前只有 'todos'）。
  * 拿不到 desktopHost（浏览器里）或它没提供 onNavigate 时什么都不做。
@@ -158,7 +172,7 @@ let unsubscribeDesktopNavigate: (() => void) | undefined
 
 onMounted(() => {
   stopHealthPolling = startHealthPolling()
-  void loadKnowledgeBases()
+  void loadKnowledgeBasesOnce()
   void loadAppSettings()
   void loadStudySummary()
   void loadChatToolAvailability()
@@ -180,6 +194,21 @@ onBeforeUnmount(() => {
   disposeSearch()
   stopPolling()
   window.removeEventListener('keydown', handleGlobalKeydown)
+})
+
+/**
+ * 恢复在线后补拉首屏数据。
+ *
+ * 桌面壳冷启动时 sidecar 可能比界面晚十几秒就绪，onMounted 那批请求会整批失败，
+ * 界面却停在「0 个知识库」的空状态。健康轮询一报在线，这里按需补齐，避免用户
+ * 误以为本地数据被清掉了。
+ */
+watch(apiOnline, (online) => {
+  // 知识库列表读到了就说明首屏那批请求是通的，无须重复拉；只在整批失败时补一次。
+  if (!online || knowledgeBasesLoaded) return
+  void loadKnowledgeBasesOnce()
+  if (!appSettings.value) void loadAppSettings()
+  if (!studySummary.value) void loadStudySummary()
 })
 
 function handleGlobalKeydown(event: KeyboardEvent) {
@@ -222,6 +251,27 @@ async function saveSettings(payload: SaveSettingsPayload) {
   } finally {
     isSettingsSaving.value = false
   }
+}
+
+/** 退出网页登录会话：确认后清理 Cookie 并回到账号密码登录页。 */
+async function handleLogout() {
+  const confirmed = await confirmAction({
+    title: '退出登录',
+    message: '退出后需要重新输入管理员账号和密码才能进入。',
+    confirmText: '退出登录'
+  })
+  if (!confirmed) return
+
+  try {
+    await webLogout()
+  } catch {
+    // 服务端会话已失效时也回到登录页，用户重新输入账号密码即可。
+  }
+
+  webSessionActive.value = false
+  adminNickname.value = null
+  authNotice.value = null
+  authPhase.value = 'login'
 }
 
 /** 阅读器摘录要带上当前文档归属，所以在这里把两处状态接起来。 */
@@ -268,6 +318,7 @@ watch(apiOnline, (online) => {
           <label class="global-search" @click="openSearch"><Search :size="16" /><input v-model="searchQuery" placeholder="搜索资料、笔记..." @focus="openSearch" @keydown.enter="submitSearch" /><kbd>Ctrl K</kbd></label>
           <button class="icon-button help-button" aria-label="帮助"><CircleHelp :size="18" /></button>
           <button class="icon-button notification-button" aria-label="通知"><Bell :size="18" /><i></i></button>
+          <button v-if="webSessionActive" class="icon-button" aria-label="退出登录" title="退出登录" @click="handleLogout"><LogOut :size="18" /></button>
           <button class="topbar-avatar" aria-label="用户菜单">{{ displayName.slice(0, 1) }}</button>
         </div>
       </header>

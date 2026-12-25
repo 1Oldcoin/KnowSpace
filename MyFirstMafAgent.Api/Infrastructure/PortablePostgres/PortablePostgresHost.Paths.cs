@@ -275,6 +275,31 @@ public sealed partial class PortablePostgresHost
     }
 
     /// <summary>
+    /// 关闭 PostgreSQL 的 LLVM JIT。
+    ///
+    /// <para>
+    /// 运行时镜像裁掉了 <c>libllvm19</c>、<c>llvmjit.so</c> 与 bitcode，但 <c>jit = on</c> 时
+    /// PostgreSQL 只会在首次遇到高代价查询时才尝试加载 provider，并报文件缺失。这里在每次启动前
+    /// 把 <c>jit = off</c> 追加进 <c>postgresql.conf</c>；已有的旧数据目录也会被补上。
+    /// </para>
+    /// </summary>
+    internal static void EnsureJitDisabled(string dataDirectory, Action<string>? log)
+    {
+        var confPath = Path.Combine(dataDirectory, "postgresql.conf");
+        if (!File.Exists(confPath)) return;
+
+        var conf = File.ReadAllText(confPath);
+        if (conf.Contains("jit = off", StringComparison.Ordinal)) return;
+
+        const string marker = "# MyFirstMafAgent: disable LLVM JIT below";
+        var addition = Environment.NewLine + marker + Environment.NewLine
+            + "jit = off" + Environment.NewLine;
+
+        File.AppendAllText(confPath, addition, new UTF8Encoding(false));
+        log?.Invoke("PostgreSQL JIT 已禁用（jit = off）。");
+    }
+
+    /// <summary>
     /// 确保 <c>bin</c> 目录位于一个 PostgreSQL 能正常工作的路径上。
     ///
     /// <para>

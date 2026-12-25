@@ -96,7 +96,7 @@ export async function getAppSettings(): Promise<AppSettings> {
 
 export async function saveAppSettings(payload: SaveSettingsPayload): Promise<AppSettings> {
   const settings = await request<AppSettings>('/api/settings', {
-    method: 'PUT',
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   })
@@ -194,5 +194,5 @@ export async function downloadWhisperModel(): Promise<WhisperModelStatus> {
 }
 
 export async function deleteWhisperModel(): Promise<WhisperModelStatus> {
-  return await request<WhisperModelStatus>('/api/media/whisper', { method: 'DELETE' })
+  return await request<WhisperModelStatus>('/api/media/whisper', { method: 'POST' })
 }

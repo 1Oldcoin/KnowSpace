@@ -42,7 +42,7 @@ public static class StudyEndpoints
                 return Results.Ok(summary);
             }));
 
-        routes.MapDelete("/checkins/today", (StudyService study, CancellationToken cancellationToken) =>
+        routes.MapPost("/checkins/today", (StudyService study, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
                 Results.Ok(await study.CancelTodayAsync(cancellationToken))));
     }

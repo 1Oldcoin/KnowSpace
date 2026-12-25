@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "主窗口只需要 core 的 invoke / event 能力；其余敏感操作全部留在 Rust 侧。",
+  "windows": ["main", "splash"],
+  "permissions": ["core:default"]
+}

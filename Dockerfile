@@ -18,8 +18,10 @@
 # 3. **必须装 17，不是 18。** 便携库的数据目录大版本号在代码里硬编码为 17
 #    （PortablePostgresHost.ExpectedMajorVersion）。混用会让已有数据目录被判为不兼容。
 #
-# 4. **ffmpeg 用 apt 装**，不随包分发 100~300 MB 副本。程序找不到
-#    ExternalTools/ffmpeg/<rid>/ffmpeg 时会回落到 PATH 里的 ffmpeg。
+# 4. **ffmpeg 用静态二进制**（只拷 /ffmpeg 一个文件到 /usr/local/bin，约 145 MB）。
+#    程序找不到 ExternalTools/ffmpeg/<rid>/ffmpeg 时会回落到 PATH 里的 ffmpeg。
+#    不用 apt 的 ffmpeg：它的整条依赖树（libav*、mesa/libLLVM、x265/aom/flite 等）
+#    实测约 600 MB，而静态版只需要一个文件。
 #
 # 5. **policy-rc.d 挡掉装包时的服务自启。** 容器里没有 systemd，postgresql-common 的
 #    postinst 会尝试 start 集群，失败会让 RUN 直接报错。
@@ -29,6 +31,12 @@
 #
 # 7. 数据目录 /app/App_Data 挂卷：上传的资料、日志、OAuth 签名私钥、**pgdata** 都在里面，
 #    容器重建不丢。
+#
+# 8. **运行时镜像裁掉 PostgreSQL 的 LLVM JIT 与 Perl/locales**：libllvm19（约 123 MB）只被
+#    llvmjit.so 使用，另有约 26 MB 的 LLVM bitcode；pg_dump / pg_restore / initdb / postgres
+#    都不依赖 Perl，initdb 显式用 --locale=C，也不需要 locales 包。裁掉 libLLVM 与 llvmjit.so
+#    后必须关闭 JIT（PortablePostgresHost 已把 jit = off 写进配置与启动参数），否则高代价查询
+#    会在加载 provider 时报错。
 
 # ---------- 1. 前端构建 ----------
 FROM node:22-alpine AS frontend
@@ -60,12 +68,20 @@ RUN dotnet publish MyFirstMafAgent.Api/MyFirstMafAgent.Api.csproj \
       -p:UseAppHost=false
 
 # 清掉非 Linux 的原生二进制约 370 MB：pgSQL 全平台删（改用 apt）、
-# ffmpeg 全平台删（改用 apt）、Embedding 模型**保留**（离线向量化靠它）。
+# ffmpeg 全平台删（改用静态二进制）、Embedding 模型**保留**（离线向量化靠它）。
+# runtimes/ 只保留容器实际会加载的三棵：linux-x64（ONNX / Whisper / SQLite）、
+# linux 与 unix（DirectoryServices / SqlClient 的 Linux 实现）；其余平台约 256 MB 用不到。
 RUN rm -rf /app/publish/ExternalTools/pgSQL \
            /app/publish/ExternalTools/ffmpeg \
-    && find /app/publish/ExternalTools -maxdepth 3 -type f \( -name '*.exe' -o -name '*.pdb' \) -delete
+    && find /app/publish/ExternalTools -maxdepth 3 -type f \( -name '*.exe' -o -name '*.pdb' \) -delete \
+    && find /app/publish/runtimes -mindepth 1 -maxdepth 1 \
+         ! -name 'linux-x64' ! -name 'linux' ! -name 'unix' -exec rm -rf {} \;
 
-# ---------- 3. 运行 ----------
+# ---------- 3. 静态 ffmpeg ----------
+# 只取 /ffmpeg（应用不调用 ffprobe），省掉一份同样约 145 MB 的二进制。
+FROM mwader/static-ffmpeg:latest AS ffmpeg
+
+# ---------- 4. 运行 ----------
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 
 # 装包期间禁止服务自启（容器无 systemd）。
@@ -74,7 +90,7 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod +x /usr/sbin
 # PostgreSQL 17 + pgvector 走 PGDG（Debian/Ubuntu 官方源里版本未必是 17）。
 # VERSION_CODENAME 从 /etc/os-release 取，所以 bookworm / trixie / noble 都能用同一段。
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl gnupg ffmpeg \
+    && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
     && install -d /usr/share/postgresql-common/pgdg \
     && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
          -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
@@ -84,15 +100,25 @@ RUN apt-get update \
          > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends postgresql-17 postgresql-17-pgvector \
+    && apt-get purge -y --auto-remove gnupg \
+    && rm -rf /usr/lib/postgresql/17/lib/llvmjit.so \
+              /usr/lib/postgresql/17/lib/bitcode \
+    && dpkg --purge --force-depends postgresql-common postgresql-client-common \
+    && dpkg --purge --force-depends perl perl-modules-5.38 libperl5.38t64 \
+    && dpkg --purge --force-depends locales libllvm19 \
     && rm -rf /var/lib/apt/lists/* \
               /var/lib/postgresql/17/main \
               /var/log/postgresql \
+              /usr/share/doc /usr/share/man /usr/share/info \
+              /usr/share/i18n /usr/share/locale /usr/lib/locale \
     && rm -f /usr/sbin/policy-rc.d
 
 WORKDIR /app
 
 COPY --from=build /app/publish ./
 COPY --from=frontend /src/dist ./wwwroot
+# 用 --chmod 而不是 COPY 后再 RUN chmod：后者会把 153 MB 的 ffmpeg 再写一层镜像。
+COPY --from=ffmpeg --chmod=0755 /ffmpeg /usr/local/bin/ffmpeg
 
 # 自检脚本随镜像走：docker compose exec app bash /app/scripts/Test-IntegratedStack.sh
 # （只依赖 curl，不装 jq。）

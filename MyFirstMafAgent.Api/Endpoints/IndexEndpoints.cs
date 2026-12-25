@@ -225,7 +225,7 @@ public static class IndexEndpoints
                     summary is null ? null : ToView(summary)));
             }));
 
-        indexRoutes.MapPut("/model-binding", (
+        indexRoutes.MapPost("/model-binding", (
             Guid knowledgeBaseId,
             UpdateModelBindingRequest request,
             IKnowledgeBaseDirectory knowledgeBases,

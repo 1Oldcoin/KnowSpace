@@ -191,6 +191,7 @@ public sealed partial class PortablePostgresHost : IAsyncDisposable
 
         // 集群建好之后才能确定 postgresql.conf 在（首次启动时它刚被 initdb 写出来）。
         EnsureUnixSocketDirectory(dataDirectory, portableRoot, log);
+        EnsureJitDisabled(dataDirectory, log);
 
         var freePort = FindAvailablePort(options.Port);
         var host = new PortablePostgresHost(

@@ -10,13 +10,14 @@
 MCP 数据面（`/mcp`）的授权模型是完整的：密钥 + 能力 + 工具白名单 + 知识库范围 + 限流 + 审计，
 默认拒绝清单外的工具。
 
-REST 数据面（`/api`）**必须**配 `MAF_SERVER_TOKEN`：它原本只为「Electron 窗口访问自己拉起的后端」设计，
+REST 数据面（`/api`）**必须**配 `MAF_SERVER_TOKEN`：它原本只为「桌面壳窗口访问自己拉起的后端」设计，
 服务端形态下缺令牌会让进程**拒绝启动**（2026-10-28 起的启动守卫），而不是带着漏洞跑起来。
 
-> ⚠️ **由此带来一个必须先接受的事实**：`/api` 要 `X-Api-Token`，而前端代码只会裸 `fetch`
-> （令牌由 Electron 主进程注入，浏览器里没有）。所以**云端形态下浏览器界面不可用**——
-> 打开页面会看到一片 401。云端的实际用途是跑 MCP 服务端 + 用 `curl` 管理；
-> 想在这种部署上也要界面，看 §3.1 A（反代注入令牌）或 §3.7.1（SSH 隧道 + 桌面形态）。
+> ✅ **浏览器界面已可用（服务端网页登录）**：配置 `Server:ApiToken` 或 `MAF_SERVER_TOKEN` 后，
+> 首次打开网页会要求先输入该密钥以初始化管理员账号（注册昵称、账号、密码），完成后自动进入界面；
+> 后续登录使用账号密码，密钥不再用于直接登录网页。
+> 桌面客户端由 Tauri 本地代理注入一次性令牌，不出现登录页。
+> 仍然支持 `curl` / 反向代理注入 `X-Api-Token`（§3.1），但不再是使用界面的唯一方式。
 
 2026-10-28 起加了**启动守卫**：只要进程按服务端形态运行（`Hosting:Profile=Server`，
 或 `Auto` 推断出"监听了非回环地址"），缺 `MAF_SERVER_TOKEN`、`RequireClientKey=false`、
@@ -38,7 +39,7 @@ SSH 隧道或直接开端口同样可行，见 §3.7；TLS 的三条实现路径
 |---|---|---|
 | 谁用 | 浏览器里的前端界面 | Cursor / Claude / 自研 Agent |
 | 鉴权方式 | `X-Api-Token` 请求头 | `X-Api-Key` 或 `Authorization: Bearer` |
-| 凭据形态 | 桌面：一次性随机令牌（每次启动重生成）<br>服务端：长期令牌 `Server:ApiToken` | 长期客户端密钥 `maf_<base64url>`（256 位随机） |
+| 凭据形态 | 桌面：一次性随机令牌（每次启动重生成）<br>服务端：长期令牌 `Server:ApiToken`（仅用于首次初始化管理员账号），之后使用管理员账号密码登录换取的 HttpOnly 会话 Cookie（默认 12 小时，重启失效）<br>也支持反向代理注入 `X-Api-Token` | 长期客户端密钥 `maf_<base64url>`（256 位随机） |
 | 凭据存储 | 只在内存/环境变量，**不落盘、不进前端** | 库里只存 SHA-256 哈希 + 12 位前缀，明文只在创建时出现一次 |
 | 授权粒度 | 全有或全无 | 能力 + 工具白名单 + 知识库白名单 + 每分钟额度 |
 | 审计 | 无（HTTP 访问日志） | 每次调用落库：客户端、工具、知识库、结果、耗时、错误 |
@@ -76,7 +77,8 @@ SSH 隧道或直接开端口同样可行，见 §3.7；TLS 的三条实现路径
 
 | 防护 | 说明 |
 |---|---|
-| 桌面令牌 | Electron 主进程经 `webRequest.onBeforeSendHeaders` 注入，渲染进程拿不到 |
+| 桌面令牌 | Tauri 壳经本地反向代理注入，渲染进程拿不到；代理只接受 Tauri 页面来源 |
+| 网页管理员认证 | 首次用服务端长期令牌经 `POST /api/auth/bootstrap/verify-key` 校验、`POST /api/auth/bootstrap/register` 注册管理员昵称/账号/密码（PBKDF2 散列落库），成功后下发 HttpOnly + SameSite=Lax 会话 Cookie（HTTPS 下另加 Secure）；后续 `POST /api/auth/login` 只校验账号密码；失败复用 `AgentAuthThrottle`（30 次/分 → 封 300 秒），错误密钥固定时间比较；桌面一次性令牌不开放网页登录 |
 | 严格 CSP | 桌面模式给 HTML 响应加 `default-src 'self'` 等 |
 | 控制面回环限制 | `/api/desktop/info`、`/shutdown` 只接受回环来源 |
 | 安全响应头 | `X-Content-Type-Options`、`X-Frame-Options: DENY`、`Referrer-Policy` |
@@ -93,7 +95,7 @@ SSH 隧道或直接开端口同样可行，见 §3.7；TLS 的三条实现路径
 
 ## 3. 暴露到公网前必须做的事项
 
-先明确一件事：**反向代理不是必须的**。它只解决一个问题——让浏览器里的界面能带上 `X-Api-Token`。
+先明确一件事：**反向代理不是必须的**。它除了提供 TLS，还解决一个老问题——让不经过网页初始化的浏览器界面也能带上 `X-Api-Token`（现在也可以首次用访问密钥初始化管理员账号，再用账号密码登录网页代替）。
 如果你不需要网页界面，另外几条路同样成立，见 §3.7。
 
 ### 3.1 给 `/api` 配令牌（**必做**）
@@ -129,9 +131,11 @@ export MAF_SERVER_TOKEN="$(openssl rand -hex 32)"
 
 之后所有 `/api` 请求都要带 `X-Api-Token: $MAF_SERVER_TOKEN`。
 
-> **注意**：当前前端**没有**任何注入令牌的代码（`services/api.ts` 里全部是裸 `fetch`），
-> 也没有登录页或令牌输入框。所以选 B 意味着**网页界面不可用**（`/api` 全部 401），
-> 只能用 curl 管理。要恢复界面，要么用 A，要么等前端补上令牌输入（见 §3.7 结尾）。
+> **说明**：浏览器界面自带「初始化管理员账号 / 管理员登录」页：首次打开会要求输入与 `MAF_SERVER_TOKEN` /
+> `Server:ApiToken` 相同的访问密钥，验证通过后注册管理员昵称、账号和密码；服务端保存账号（密码仅存 PBKDF2 散列）并下发 HttpOnly 会话 Cookie，后续 `/api` 请求自动携带。初始化完成后再次登录只需账号密码，不再使用访问密钥。
+> 选 A（反代注入 `X-Api-Token`）仍然有效且可与 B 叠加；选 B 时可直接用浏览器登录页管理，也可继续用 curl。
+> 桌面客户端由本地代理注入一次性令牌，不需要填写密钥。
+> 注意当前前端 `services/api.ts` 仍是同源裸 `fetch`，跨域部署或 `VITE_API_BASE_URL` 指向他源时 Cookie 不会随请求发送。
 
 > 令牌可用 `openssl rand -hex 32` 生成；配置校验要求非空时至少 16 字符。
 
@@ -440,8 +444,8 @@ curl -H "X-Api-Token: $MAF_SERVER_TOKEN" -X POST http://1.2.3.4:5056/api/agent-c
   -d '{"name":"Cursor","capabilities":["knowledge:read"]}'
 ```
 
-代价两条：**网页界面不可用**；`maf_` 密钥走明文 HTTP，同网段可被嗅探。
-只建议在内网 / VPN 内这么干。
+代价：浏览器网页登录、`X-Api-Token` 与 `maf_` 密钥全部走明文 HTTP，同网段可被嗅探。
+只建议在内网 / VPN 内这么干；需要网页界面请先按 §3.3 解决 TLS。
 
 #### 3.7.3 Server 形态 + Kestrel 自签证书
 
@@ -449,10 +453,10 @@ curl -H "X-Api-Token: $MAF_SERVER_TOKEN" -X POST http://1.2.3.4:5056/api/agent-c
 
 - Cursor / Claude 等 Node 客户端默认**拒绝**自签证书，需要给客户端进程设
   `NODE_EXTRA_CA_CERTS=/path/to/ca.crt`；
-- 这只解决 `/mcp` 的加密，**网页界面仍然 401**（令牌问题与 TLS 是两件事）。
+- 这只解决 `/mcp` 与网页登录的加密；浏览器会对自签证书告警，需要手动信任后才能用登录页（Node 客户端按上一条处理）。
 
-> **`Server:FixedLocalPort` 与 Linux / Docker 无关。** 那一项只被 Electron 主进程读取
-> （`desktop-electron/main.js` 的 `resolveFixedLocalPort`），作用是让桌面版后端固定绑某个
+> **`Server:FixedLocalPort` 与 Linux / Docker 无关。** 那一项只被桌面壳读取
+> （`desktop-tauri/src/backend.rs` 的 `choose_listen_url`），作用是让桌面版后端固定绑某个
 > 回环端口。Linux / Docker 的端口本来就固定：Dockerfile 的 `CMD` 是 `--urls http://0.0.0.0:5056`，
 > systemd 单元用 `--urls http://127.0.0.1:5056`，前端 `apiBaseUrl` 又是空字符串（同源相对路径）。
 > 所以云端不需要配、也别配它。
@@ -462,13 +466,12 @@ curl -H "X-Api-Token: $MAF_SERVER_TOKEN" -X POST http://1.2.3.4:5056/api/agent-c
 | 场景 | 推荐 | 网页界面 | MCP |
 | --- | --- | --- | --- |
 | 只有自己用，能开 SSH | §3.7.1 隧道 | ✅ | ✅ |
-| 只给 AI 工具连，命令行管理 | §3.7.2 直开端口 | ❌ | ✅（明文传输） |
+| 只给 AI 工具连，命令行管理 | §3.7.2 直开端口 | ✅（需先解决 TLS 再暴露网页登录） | ✅（明文传输） |
 | 有域名，要公网访问界面 | §3.3 反代 | ✅ | ✅ |
-| 无域名但想让界面走公网 | 需要先补前端令牌输入 | ❌ | ✅ |
+| 无域名但想让界面走公网 | 先解决 TLS，再直接使用网页登录 | ✅ | ✅ |
 
-最后一行是当前的**产品缺口**，不是配置问题：`services/api.ts` 里全是裸 `fetch`，
-令牌只能靠 Electron 主进程或反代注入。补法是加一个「服务地址 + 令牌」入口，
-把所有请求收口到一个带 `X-Api-Token` 的 `fetch` 包装里。
+前端登录页解决「首次如何在浏览器里初始化管理员账号，之后如何用账号密码登录」：首次把 `Server:ApiToken` / `MAF_SERVER_TOKEN` 作为一次性初始化凭据，之后登录凭据是管理员账号密码；服务端只保存 PBKDF2 散列，并下发 HttpOnly 会话 Cookie，**不替代 TLS**。公网明文 HTTP 下 Cookie、密钥与密码都可能被嗅探，
+仍需 §3.3 的反向代理或隧道；桌面客户端由本地代理注入令牌，不走网页登录。
 
 ---
 
@@ -509,7 +512,7 @@ docker compose --profile external up -d --build
 `PortablePostgres__Enabled=false` + `ConnectionStrings__KnowledgeBase` 注入给 `api`。
 两个形态的数据卷不同（`maf-app-data` vs `maf-api-data`+`maf-pgdata`），**不能直接互换**。
 
-`ffmpeg` 由 apt 安装，不随包分发 100 MB 副本。
+镜像内置静态 `ffmpeg`（`/usr/local/bin/ffmpeg`，只拷贝单文件，不安装 apt 版的整套编解码/图形依赖树）；`/app/runtimes` 也只保留 Linux 运行需要的 `linux-x64` / `linux` / `unix`。
 
 > 一体部署的代价：数据库随 API 进程生命周期（`StopOnExit=true`），不能跑多副本，
 > 升级 PostgreSQL = 重建镜像。要这些能力就切 `external` profile，切换只改两个环境变量。
@@ -671,7 +674,7 @@ curl -X POST https://knowspace.example.com/mcp \
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| `401 A valid local API token is required` | `/api` 需要令牌 | 带 `X-Api-Token`，或让反代注入 |
+| `401 A valid local API token is required` | `/api` 需要令牌或网页会话 | 带 `X-Api-Token`、在登录页用账号密码登录、或让反代注入 |
 | `401 缺少或无效的客户端密钥` | `/mcp` 密钥不对 | 检查 `X-Api-Key` / `Bearer` |
 | `429 鉴权失败次数过多` | 触发失败闸门 | 等 `Retry-After` 秒；确认密钥；必要时重启清空内存计数 |
 | `429 请求过于频繁` | 超出该客户端的每分钟额度 | 调高额度或放慢调用 |
@@ -688,7 +691,7 @@ curl -X POST https://knowspace.example.com/mcp \
 | 项 | 现状 | 影响 |
 |---|---|---|
 | 密钥有效期 | 无 `ExpiresAt` 字段 | 只能手动轮换；建议每季度换一次 |
-| 用户体系 | 无多用户/登录 | 单租户；多人共用需靠反代做身份区分 |
+| 用户体系 | 无多用户；服务端提供单一管理员账号（首次用访问密钥初始化，之后账号密码登录） | 单租户；多人共用需靠反代做身份区分；桌面客户端免登录 |
 | HTTPS | 应用本身不终止 TLS | 必须由反代/负载均衡提供 |
 | 审计保留 | 跟随数据库，无自动归档 | 长期运行需自行定期清理 |
 | 端口扫描防护 | 无 fail2ban / WAF 集成 | 建议在反代或云防火墙层加限速与封禁 |

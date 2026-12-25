@@ -18,6 +18,7 @@
 //   api/entities.ts   概念实体（抽取、改名、别名、合并、屏蔽）
 //   api/plugins.ts    插件安装、授权、配置、同步、版本
 export * from './api/http'
+export * from './api/auth'
 export * from './api/knowledge'
 export * from './api/companion'
 export * from './api/agent'

@@ -1,7 +1,7 @@
 知间-本地知识库 便携版
 
 一、启动
-- 桌面版（Electron 壳）：双击 Zhijian.exe，由一个 Electron 窗口打开界面，
+- 桌面版（Tauri 壳）：双击 Zhijian.exe，由一个 Tauri 窗口打开界面，
   后台自动拉起 Zhijian.Api.exe（sidecar），退出窗口时后端一起退出。
 - 控制台版：双击 Zhijian.Api.exe，启动后自动用默认浏览器打开 http://127.0.0.1:5056。
 - 数据库不需要单独启动：便携 PostgreSQL 由 Zhijian.Api.exe 自己拉起，
@@ -35,7 +35,7 @@ PostgreSQL 目录复制一份到 %LOCALAPPDATA%\MyFirstMafAgentData\pgsql 再运
 四、日志
 - 应用日志：%LOCALAPPDATA%\MyFirstMafAgentData\logs
 - 数据库日志：%LOCALAPPDATA%\MyFirstMafAgentData\pglogs\postgres.log
-- Electron 壳的日志：%APPDATA%\myfirstmafagent-desktop\logs\electron-shell.log（含 API 输出尾巴）。
+- Tauri 壳的日志：<数据根>\logs\tauri-shell.log（含 API 输出尾巴）。
 - 后端启动失败时窗口会弹提示，同时把堆栈写入上面的日志目录。
 
 五、常见问题
@@ -58,7 +58,7 @@ PostgreSQL 目录复制一份到 %LOCALAPPDATA%\MyFirstMafAgentData\pgsql 再运
 - 安装包双击后没有反应、只留下退出码 2：
   安装包本身处在受保护目录（桌面/文档/下载）里。把它复制到 C:\Temp 之类的普通目录
   再双击即可；这是 Windows「受控文件夹访问」的限制，不是安装包损坏。
-- 桌面版窗口空白 / 一直停在启动画面：先看 electron-shell.log 里有没有
+- 桌面版窗口空白 / 一直停在启动画面：先看 tauri-shell.log 里有没有
   "starting API sidecar" 与 "API sidecar ready"，再看 API 日志；常见原因是
   resources\api 下的文件不完整（重新发布即可），或 ExternalTools\pgSQL 少了 bin/lib/share 中的某一块。
 - 安装版无需管理员权限（也**不要**用管理员身份运行：PostgreSQL 拒绝提权令牌）；

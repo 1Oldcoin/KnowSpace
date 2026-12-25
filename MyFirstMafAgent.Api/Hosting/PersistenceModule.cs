@@ -1,3 +1,4 @@
+using MyFirstMafAgent.Api.Domain.Auth;
 using MyFirstMafAgent.Api.Domain.Avatar;
 using MyFirstMafAgent.Api.Domain.Chats;
 using MyFirstMafAgent.Api.Domain.Knowledge;
@@ -99,6 +100,9 @@ public static class PersistenceModule
         services.AddSingleton<ITopicRepository>(sp => sp.GetRequiredService<SqlSugarTopicRepository>());
         services.AddSingleton<SqlSugarStudyRepository>();
         services.AddSingleton<IStudyRepository>(sp => sp.GetRequiredService<SqlSugarStudyRepository>());
+        // 网页管理员账号（单账号）：首次用访问密钥初始化后，登录改走账号密码。
+        services.AddSingleton<SqlSugarAdminAccountRepository>();
+        services.AddSingleton<IAdminAccountRepository>(sp => sp.GetRequiredService<SqlSugarAdminAccountRepository>());
         services.AddSingleton<SqlSugarAvatarRepository>();
         services.AddSingleton<IAvatarRepository>(sp => sp.GetRequiredService<SqlSugarAvatarRepository>());
 

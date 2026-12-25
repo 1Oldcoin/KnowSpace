@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Publish MyFirstMafAgent portable builds (console and Electron sidecar).
+    Publish MyFirstMafAgent portable builds (console and Tauri sidecar).
 
 .DESCRIPTION
     1. Build the Vue frontend (dist).
@@ -11,7 +11,7 @@
 
     Two publish shapes only:
       - console : the API is the application (opens the default browser).
-      - desktop : the same API, consumed by the Electron shell in `desktop-electron/`
+      - desktop : the same API, consumed by the Tauri shell in `desktop-tauri/`
                   as a sidecar. Not needed for Docker.
 
     Cross-platform note
@@ -52,6 +52,11 @@ param(
     [ValidateSet('win-x64', 'win-arm64', 'linux-x64', 'linux-arm64', 'osx-x64', 'osx-arm64')]
     [string]$Runtime = 'win-x64',
     [bool]$SelfContained = $true,
+    # ReadyToRun improves cold start at the cost of a larger publish folder.
+    # Native AOT is NOT supported: SqlSugar / Agents AI rely on reflection.
+    [bool]$ReadyToRun = $true,
+    # Keep every PostgreSQL extension / documentation file (default: prune the bundle).
+    [switch]$KeepPostgresExtras,
     [switch]$SkipFrontend,
     # Keep native binaries of other platforms (default: prune them, they are 100-300 MB).
     [switch]$KeepForeignRids,
@@ -109,6 +114,7 @@ function Publish-Project([string]$project, [string]$output) {
         '--self-contained', $SelfContained.ToString().ToLowerInvariant(),
         '-p:PublishSingleFile=false',
         '-p:PublishTrimmed=false',
+        "-p:PublishReadyToRun=$($ReadyToRun.ToString().ToLowerInvariant())",
         '--nologo',
         '-o', $output
     )
@@ -140,8 +146,8 @@ function Write-Readme([string]$output) {
     }
 }
 
-# win-x64 keeps the historical folder names (`console` / `desktop`) because the Electron
-# packaging scripts depend on them; other RIDs get a suffix so several platforms can be
+# win-x64 keeps the historical folder names (`console` / `desktop`) because the Tauri
+# packaging script depends on them; other RIDs get a suffix so several platforms can be
 # published on the same machine without overwriting each other.
 function Get-PublishFolder([string]$shape) {
     if ($Runtime -eq 'win-x64') { return $shape }
@@ -319,6 +325,24 @@ function Remove-ForeignRids([string]$output) {
 #
 # Pruning them from the PUBLISH OUTPUT only - the repository still keeps the full set,
 # so switching back is a flag away. Use -KeepExtraFfmpegTools to retain them.
+# Prune the bundled PostgreSQL tree to what the product actually uses.
+# PostgreSQL has no "disable views / stored procedures" switch; the only honest
+# slimming is dropping documentation, headers and extensions we never install.
+# Required at runtime: postgres/initdb/pg_ctl, pg_dump/pg_restore (backup),
+# vector + plpgsql extension files, ICU DLLs, tsearch/timezone data.
+function Trim-PortablePostgres([string]$output) {
+    if ($KeepPostgresExtras) {
+        Write-Host '  -KeepPostgresExtras: keeping the full PostgreSQL bundle' -ForegroundColor Yellow
+        return
+    }
+
+    $trimScript = Join-Path $PSScriptRoot 'Trim-PortablePostgres.ps1'
+    if (-not (Test-Path $trimScript)) { return }
+
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $trimScript -PublishRoot $output
+    if ($LASTEXITCODE -ne 0) { throw "Trim-PortablePostgres.ps1 failed (exit code $LASTEXITCODE)." }
+}
+
 function Remove-UnusedFfmpegTools([string]$output) {
     if ($KeepExtraFfmpegTools) {
         Write-Host '  -KeepExtraFfmpegTools: keeping ffprobe/ffplay' -ForegroundColor Yellow
@@ -381,30 +405,31 @@ if ($Target -eq 'console' -or $Target -eq 'all') {
     Copy-Frontend $output
     Remove-ForeignRids $output
     Remove-UnusedFfmpegTools $output
+    Trim-PortablePostgres $output
     Assert-RuntimeFiles $output
     Write-Readme $output
     Write-Host "Console output: $output" -ForegroundColor Green
 }
 
 if ($Target -eq 'desktop' -or $Target -eq 'all') {
-    # The Electron main process spawns this as a sidecar (see desktop-electron/main.js:
-    # process.resourcesPath/api and the publish/desktop fallback), so what we publish is
-    # the API itself, not a .NET desktop shell.
-    Write-Step "Publish Electron sidecar version ($Runtime)"
+    # The Tauri shell spawns this as a sidecar (see desktop-tauri/src/backend.rs: the
+    # resource dir api/ and the publish/desktop fallback), so what we publish is the
+    # API itself, not a .NET desktop shell.
+    Write-Step "Publish Tauri sidecar version ($Runtime)"
     $output = Join-Path $OutputRoot (Get-PublishFolder 'desktop')
     Publish-Project $apiProject $output
     Copy-Frontend $output
     Remove-ForeignRids $output
     Remove-UnusedFfmpegTools $output
+    Trim-PortablePostgres $output
     Assert-RuntimeFiles $output
     # 桌面端数据根由 --desktop-data-root 指定，发布目录里的 App_Data 不会被读取；
-    # 留着只会被 electron-builder 的 extraResources 原样打进安装包。
+    # 留着只会被 Tauri bundle.resources 原样打进安装包。
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Clear-BundledRuntimeData.ps1') -PublishRoot $output -Quiet
     if ($LASTEXITCODE -ne 0) { throw 'Clear-BundledRuntimeData.ps1 failed.' }
     Write-Readme $output
     Write-Host "Sidecar output: $output" -ForegroundColor Green
-    Write-Host 'Next: cd desktop-electron; npm run dist   (electron-builder -> publish\releases)' -ForegroundColor Yellow
-    Write-Host '      full chain: cd desktop-electron; npm run dist:full' -ForegroundColor Yellow
+    Write-Host 'Next: powershell -File scripts\Build-TauriInstaller.ps1' -ForegroundColor Yellow
 }
 
 Write-Step 'Done'

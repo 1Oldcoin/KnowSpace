@@ -9,7 +9,7 @@
 publish/
 App_Data/
 docs/
-desktop-electron/
+desktop-tauri/
 MyFirstMafAgent.Desktop/
 MyFirstMafAgent.Api.Tests/
 *.slnx
@@ -22,7 +22,7 @@ MyFirstMafAgent.Api.Tests/
 probe-out*.txt
 rowdump.txt
 
-# Linux 镜像里 PostgreSQL 与 ffmpeg 都由 apt 提供，这两棵原生树没必要进构建上下文。
+# Linux 镜像里 PostgreSQL 由 apt 提供、ffmpeg 用静态二进制，这两棵原生树没必要进构建上下文。
 # （便携 pgsql 只有 win-x64 一份；ffmpeg 三平台共 303 MB。合计约 370 MB 白传。）
 MyFirstMafAgent.Api/ExternalTools/pgSQL/
 MyFirstMafAgent.Api/ExternalTools/ffmpeg/

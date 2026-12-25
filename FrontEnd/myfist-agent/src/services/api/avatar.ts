@@ -265,7 +265,7 @@ export async function getAvatarOverview(): Promise<AvatarOverview> {
 
 export async function saveAvatarProfile(payload: SaveAvatarProfilePayload): Promise<AvatarProfile> {
   return await request<AvatarProfile>('/api/avatar/profile', {
-    method: 'PUT',
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   })
@@ -303,7 +303,7 @@ export async function uploadAvatarFragmentFile(
 }
 
 export async function deleteAvatarFragment(fragmentId: string): Promise<void> {
-  await requestVoid(`/api/avatar/fragments/${encodeURIComponent(fragmentId)}`, { method: 'DELETE' })
+  await requestVoid(`/api/avatar/fragments/${encodeURIComponent(fragmentId)}`, { method: 'POST' })
 }
 
 // ---- 投喂：自由文本 / 文件（AI 自动整理 + 向量化） ----
@@ -368,7 +368,7 @@ export async function submitAvatarFeedback(payload: AvatarFeedbackPayload): Prom
 }
 
 export async function deleteAvatarMemory(memoryId: string): Promise<void> {
-  await requestVoid(`/api/avatar/memories/${encodeURIComponent(memoryId)}`, { method: 'DELETE' })
+  await requestVoid(`/api/avatar/memories/${encodeURIComponent(memoryId)}`, { method: 'POST' })
 }
 
 export async function reindexAvatarMemories(all = false, limit = 200): Promise<AvatarReindexResult> {
@@ -404,7 +404,7 @@ export async function runAvatarDigest(includeDigested = false): Promise<AvatarDi
 }
 
 export async function clearAvatarInsights(): Promise<void> {
-  await requestVoid('/api/avatar/insights', { method: 'DELETE' })
+  await requestVoid('/api/avatar/insights', { method: 'POST' })
 }
 
 // ---- 问答：第一人称分身 ----
@@ -428,7 +428,7 @@ export async function listAvatarChatMessages(sessionId: string): Promise<AvatarC
 }
 
 export async function deleteAvatarChatSession(sessionId: string): Promise<void> {
-  await requestVoid(`/api/avatar/chat/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' })
+  await requestVoid(`/api/avatar/chat/sessions/${encodeURIComponent(sessionId)}`, { method: 'POST' })
 }
 
 export async function sendAvatarChat(sessionId: string | null, message: string): Promise<AvatarChatReply> {

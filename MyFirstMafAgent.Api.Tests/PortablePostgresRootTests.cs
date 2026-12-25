@@ -1,4 +1,5 @@
 using MyFirstMafAgent.Api.Infrastructure;
+using MyFirstMafAgent.Api.Infrastructure.PortablePostgres;
 
 namespace MyFirstMafAgent.Api.Tests;
 
@@ -79,5 +80,47 @@ public class PortablePostgresRootTests
         var message = AppPaths.DescribeWriteFailure(new IOException("磁盘已满"));
 
         Assert.Contains("磁盘已满", message);
+    }
+
+    [Fact]
+    public void EnsureJitDisabled_AppendsSettingOnlyOnce()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "maf-pg-jit-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var configPath = Path.Combine(directory, "postgresql.conf");
+            File.WriteAllText(configPath, "#jit = on\n");
+            var messages = new List<string>();
+
+            PortablePostgresHost.EnsureJitDisabled(directory, messages.Add);
+            PortablePostgresHost.EnsureJitDisabled(directory, messages.Add);
+
+            var content = File.ReadAllText(configPath);
+            Assert.Contains("jit = off", content);
+            Assert.Equal(1, content.Split("jit = off").Length - 1);
+            Assert.Single(messages);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void EnsureJitDisabled_SkipsMissingConfigFile()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "maf-pg-jit-missing-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            PortablePostgresHost.EnsureJitDisabled(directory, _ => throw new InvalidOperationException("不应写日志"));
+
+            Assert.False(File.Exists(Path.Combine(directory, "postgresql.conf")));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 }

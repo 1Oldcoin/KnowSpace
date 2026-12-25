@@ -6,7 +6,7 @@ Push-Location $root
 try {
     $files = @('README.md', 'ARCHITECTURE.md', 'PROJECT_DOCUMENTATION.md')
     $files += Get-ChildItem docs -Filter *.md | ForEach-Object { "docs/$($_.Name)" }
-    $files += 'desktop-electron/README.md'
+    $files += 'desktop-tauri/README.md'
 
     $broken = [System.Collections.Generic.List[string]]::new()
     $checked = 0

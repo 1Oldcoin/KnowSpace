@@ -281,7 +281,7 @@ public static class PluginEndpoints
         group.MapGet("/trusted-keys", (PluginTrustedKeyRegistry keys) =>
             Results.Ok(new { keys = keys.Keys }));
 
-        group.MapPut("/trusted-keys/{keyId}", async (
+        group.MapPost("/trusted-keys/{keyId}", async (
             string keyId,
             TrustedKeyRequest request,
             IPluginTrustedKeyStore store,
@@ -333,7 +333,7 @@ public static class PluginEndpoints
             return Results.Ok(new { keyId, algorithm, fingerprint, pluginId = request.PluginId.Trim() });
         });
 
-        group.MapDelete("/trusted-keys/{keyId}", async (
+        group.MapPost("/trusted-keys/{keyId}/delete", async (
             string keyId,
             IPluginTrustedKeyStore store,
             PluginTrustedKeyRegistry keys,
@@ -371,7 +371,7 @@ public static class PluginEndpoints
             CancellationToken cancellationToken) =>
             ToResult(await manager.SetEnabledAsync(id, request.Enabled, PluginActors.Api, cancellationToken)));
 
-        group.MapPut("/{id}/config", async (
+        group.MapPost("/{id}/config", async (
             string id,
             JsonObject body,
             PluginManager manager,
@@ -386,7 +386,7 @@ public static class PluginEndpoints
             return ToResult(await manager.UpdateConfigAsync(id, json, PluginActors.Api, cancellationToken));
         });
 
-        group.MapPut("/{id}/permissions", async (
+        group.MapPost("/{id}/permissions", async (
             string id,
             PluginPermissionsRequest request,
             PluginManager manager,
@@ -397,7 +397,7 @@ public static class PluginEndpoints
                 PluginActors.Api,
                 cancellationToken)));
 
-        group.MapPut("/{id}/scope", async (
+        group.MapPost("/{id}/scope", async (
             string id,
             PluginScopeRequest request,
             PluginManager manager,
@@ -456,7 +456,7 @@ public static class PluginEndpoints
                     statusCode: StatusCodes.Status409Conflict);
         });
 
-        group.MapDelete("/{id}", async (
+        group.MapPost("/{id}/delete", async (
             string id,
             PluginManager manager,
             CancellationToken cancellationToken) =>

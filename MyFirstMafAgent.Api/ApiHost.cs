@@ -137,6 +137,7 @@ public static class ApiHost
         builder.Services.AddPluginModule();
         builder.Services.AddJobsModule();
         builder.Services.AddBackupModule();
+        builder.Services.AddWebAuth();
         var mcp = builder.Services.AddMcpModule(builder.Configuration, hostProfile);
         builder.Services.AddBackgroundWorkers();
 

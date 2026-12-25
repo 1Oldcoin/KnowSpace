@@ -19,7 +19,7 @@ public static class AvatarEndpoints
             ApiResults.ExecuteAsync(async () =>
                 Results.Ok(await service.GetOverviewAsync(cancellationToken))));
 
-        avatar.MapPut("/profile", (SaveAvatarProfileRequest request, AvatarService service, CancellationToken cancellationToken) =>
+        avatar.MapPost("/profile", (SaveAvatarProfileRequest request, AvatarService service, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
             {
                 var profile = await service.SaveProfileAsync(new AvatarProfileDraft(
@@ -48,7 +48,7 @@ public static class AvatarEndpoints
             ApiResults.ExecuteAsync(async () =>
                 Results.Ok(await intake.ListFeedAsync(limit ?? 60, cancellationToken))));
 
-        avatar.MapDelete("/feed", (AvatarIntakeService intake, CancellationToken cancellationToken) =>
+        avatar.MapPost("/feed/clear", (AvatarIntakeService intake, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
             {
                 await intake.ClearFeedAsync(cancellationToken);
@@ -89,7 +89,7 @@ public static class AvatarEndpoints
             ApiResults.ExecuteAsync(async () =>
                 Results.Ok(await intake.ListMemoriesAsync(query, limit ?? 100, cancellationToken))));
 
-        avatar.MapDelete("/memories/{memoryId:guid}", (Guid memoryId, AvatarIntakeService intake, CancellationToken cancellationToken) =>
+        avatar.MapPost("/memories/{memoryId:guid}", (Guid memoryId, AvatarIntakeService intake, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
                 await intake.DeleteMemoryAsync(memoryId, cancellationToken)
                     ? Results.NoContent()
@@ -184,7 +184,7 @@ public static class AvatarEndpoints
                     request.Split,
                     request.Active), cancellationToken))));
 
-        avatar.MapDelete("/eval/cases/{caseId:guid}", (Guid caseId, AvatarEvalService eval, CancellationToken cancellationToken) =>
+        avatar.MapPost("/eval/cases/{caseId:guid}", (Guid caseId, AvatarEvalService eval, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
                 await eval.DeleteCaseAsync(caseId, cancellationToken)
                     ? Results.NoContent()
@@ -268,7 +268,7 @@ public static class AvatarEndpoints
             }
         }).DisableAntiforgery();
 
-        avatar.MapDelete("/fragments/{fragmentId:guid}", (Guid fragmentId, AvatarService service, CancellationToken cancellationToken) =>
+        avatar.MapPost("/fragments/{fragmentId:guid}", (Guid fragmentId, AvatarService service, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
                 await service.DeleteFragmentAsync(fragmentId, cancellationToken)
                     ? Results.NoContent()
@@ -284,7 +284,7 @@ public static class AvatarEndpoints
             ApiResults.ExecuteAsync(async () =>
                 Results.Ok(await digest.DigestAsync(request?.IncludeDigested ?? false, cancellationToken))));
 
-        avatar.MapDelete("/insights", (AvatarService service, CancellationToken cancellationToken) =>
+        avatar.MapPost("/insights", (AvatarService service, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
             {
                 await service.ClearInsightsAsync(cancellationToken);
@@ -308,7 +308,7 @@ public static class AvatarEndpoints
                 return messages is null ? Results.NotFound() : Results.Ok(messages);
             }));
 
-        avatar.MapDelete("/chat/sessions/{sessionId:guid}", (Guid sessionId, AvatarService service, CancellationToken cancellationToken) =>
+        avatar.MapPost("/chat/sessions/{sessionId:guid}", (Guid sessionId, AvatarService service, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
                 await service.DeleteChatSessionAsync(sessionId, cancellationToken)
                     ? Results.NoContent()
@@ -337,7 +337,7 @@ public static class AvatarEndpoints
                 return simulation is null ? Results.NotFound() : Results.Ok(simulation);
             }));
 
-        avatar.MapDelete("/simulations/{simulationId:guid}", (Guid simulationId, AvatarService service, CancellationToken cancellationToken) =>
+        avatar.MapPost("/simulations/{simulationId:guid}", (Guid simulationId, AvatarService service, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
                 await service.DeleteSimulationAsync(simulationId, cancellationToken)
                     ? Results.NoContent()
@@ -361,7 +361,7 @@ public static class AvatarEndpoints
                     request.Impact,
                     request.Tags), cancellationToken))));
 
-        avatar.MapDelete("/experiences/{experienceId:guid}", (Guid experienceId, AvatarService service, CancellationToken cancellationToken) =>
+        avatar.MapPost("/experiences/{experienceId:guid}", (Guid experienceId, AvatarService service, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
                 await service.DeleteExperienceAsync(experienceId, cancellationToken)
                     ? Results.NoContent()
@@ -382,7 +382,7 @@ public static class AvatarEndpoints
                     request.Tags,
                     "manual"), cancellationToken))));
 
-        avatar.MapDelete("/behaviors/{behaviorId:guid}", (Guid behaviorId, AvatarService service, CancellationToken cancellationToken) =>
+        avatar.MapPost("/behaviors/{behaviorId:guid}", (Guid behaviorId, AvatarService service, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
                 await service.DeleteBehaviorAsync(behaviorId, cancellationToken)
                     ? Results.NoContent()
@@ -401,7 +401,7 @@ public static class AvatarEndpoints
                     request.Influence,
                     request.Notes), cancellationToken))));
 
-        avatar.MapPut("/relationships/{relationshipId:guid}", (Guid relationshipId, SaveAvatarRelationshipRequest request, AvatarService service, CancellationToken cancellationToken) =>
+        avatar.MapPost("/relationships/{relationshipId:guid}", (Guid relationshipId, SaveAvatarRelationshipRequest request, AvatarService service, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
             {
                 var relationship = await service.UpdateRelationshipAsync(relationshipId, new AvatarRelationshipDraft(
@@ -413,7 +413,7 @@ public static class AvatarEndpoints
                 return relationship is null ? Results.NotFound() : Results.Ok(relationship);
             }));
 
-        avatar.MapDelete("/relationships/{relationshipId:guid}", (Guid relationshipId, AvatarService service, CancellationToken cancellationToken) =>
+        avatar.MapPost("/relationships/{relationshipId:guid}/delete", (Guid relationshipId, AvatarService service, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
                 await service.DeleteRelationshipAsync(relationshipId, cancellationToken)
                     ? Results.NoContent()

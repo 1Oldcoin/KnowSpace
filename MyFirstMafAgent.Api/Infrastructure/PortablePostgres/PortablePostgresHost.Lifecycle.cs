@@ -169,8 +169,9 @@ public sealed partial class PortablePostgresHost
         _log?.Invoke($"启动便携 PostgreSQL：端口 {Port}，数据目录 {_dataDirectory}");
         _log?.Invoke($"PostgreSQL 日志：{ServerLogPath}");
 
-        // -w 等就绪、-t 是等待上限；端口与监听地址用 -o 传给 postgres，
+        // -w 等就绪、-t 是等待上限；端口、监听地址与 JIT 开关用 -o 传给 postgres，
         // 这样不依赖 postgresql.conf 里 initdb 写下的 port=5432（用户机上常被占用）。
+        // jit=off 是硬要求：容器镜像裁掉了 libllvm/llvmjit.so，开启时高代价查询会加载 provider 失败。
         var result = await PgProcessRunner.RunAsync(
             pgCtl,
             [
@@ -179,7 +180,7 @@ public sealed partial class PortablePostgresHost
                 "-l", ServerLogPath,
                 "-w",
                 "-t", Math.Max(30, _options.StartupTimeoutSeconds).ToString(),
-                "-o", $"-p {Port} -c listen_addresses=127.0.0.1"
+                "-o", $"-p {Port} -c listen_addresses=127.0.0.1 -c jit=off"
             ],
             Path.Combine(_logDirectory, StartOutputFileName),
             TimeSpan.FromSeconds(Math.Max(30, _options.StartupTimeoutSeconds) + 30),

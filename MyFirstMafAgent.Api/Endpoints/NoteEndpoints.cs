@@ -44,7 +44,7 @@ public static class NoteEndpoints
             ApiResults.ExecuteAsync(async () =>
                 Results.Ok(await notes.GetAsync(knowledgeBaseId, noteId, cancellationToken))));
 
-        routes.MapPut("/{noteId:guid}", (Guid knowledgeBaseId, Guid noteId, UpdateNoteRequest request, NoteService notes, CancellationToken cancellationToken) =>
+        routes.MapPost("/{noteId:guid}", (Guid knowledgeBaseId, Guid noteId, UpdateNoteRequest request, NoteService notes, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
             {
                 var note = await notes.UpdateAsync(knowledgeBaseId, noteId, new UpdateNoteCommand(
@@ -62,7 +62,7 @@ public static class NoteEndpoints
             ApiResults.ExecuteAsync(async () =>
                 Results.Ok(await notes.SetPinnedAsync(knowledgeBaseId, noteId, request.Pinned, cancellationToken))));
 
-        routes.MapDelete("/{noteId:guid}", (Guid knowledgeBaseId, Guid noteId, NoteService notes, CancellationToken cancellationToken) =>
+        routes.MapPost("/{noteId:guid}/delete", (Guid knowledgeBaseId, Guid noteId, NoteService notes, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
             {
                 await notes.DeleteAsync(knowledgeBaseId, noteId, cancellationToken);

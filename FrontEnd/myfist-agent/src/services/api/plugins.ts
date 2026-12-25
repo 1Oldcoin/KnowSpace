@@ -216,7 +216,7 @@ export function setPluginEnabled(pluginId: string, enabled: boolean): Promise<vo
 /** 保存配置。传 null 表示清空（后端要求显式 config 字段，这里已经包好）。 */
 export function savePluginConfig(pluginId: string, config: unknown): Promise<void> {
   return pluginOperation(pluginId, '/config', {
-    method: 'PUT',
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ config }),
   })
@@ -224,7 +224,7 @@ export function savePluginConfig(pluginId: string, config: unknown): Promise<voi
 
 export function savePluginPermissions(pluginId: string, permissions: string[]): Promise<void> {
   return pluginOperation(pluginId, '/permissions', {
-    method: 'PUT',
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ permissions }),
   })
@@ -233,7 +233,7 @@ export function savePluginPermissions(pluginId: string, permissions: string[]): 
 /** 作用域：空数组表示不限制知识库；maxDocuments=0 表示跟随全局默认。 */
 export function savePluginScope(pluginId: string, allowedKnowledgeBaseIds: string[], maxDocuments: number): Promise<void> {
   return pluginOperation(pluginId, '/scope', {
-    method: 'PUT',
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ allowedKnowledgeBaseIds, maxDocuments }),
   })
@@ -264,7 +264,7 @@ export function rollbackPlugin(pluginId: string): Promise<void> {
 }
 
 export async function uninstallPlugin(pluginId: string): Promise<void> {
-  await requestVoid(`/api/plugins/${encodeURIComponent(pluginId)}`, { method: 'DELETE' })
+  await requestVoid(`/api/plugins/${encodeURIComponent(pluginId)}/delete`, { method: 'POST' })
 }
 
 /** 把一次同步排进任务队列，返回可跟踪的任务（在任务中心看进度、可取消）。 */
@@ -297,12 +297,12 @@ export async function listTrustedKeys(): Promise<PluginTrustedKeyView[]> {
 
 export async function saveTrustedKey(keyId: string, pluginId: string, publicKeyPem: string, algorithm: string, note?: string): Promise<PluginTrustedKeyView> {
   return await request<PluginTrustedKeyView>(`/api/plugins/trusted-keys/${encodeURIComponent(keyId)}`, {
-    method: 'PUT',
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ pluginId, publicKeyPem, algorithm, note: note ?? null }),
   })
 }
 
 export async function deleteTrustedKey(keyId: string): Promise<void> {
-  await requestVoid(`/api/plugins/trusted-keys/${encodeURIComponent(keyId)}`, { method: 'DELETE' })
+  await requestVoid(`/api/plugins/trusted-keys/${encodeURIComponent(keyId)}/delete`, { method: 'POST' })
 }

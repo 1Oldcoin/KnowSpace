@@ -141,8 +141,8 @@ Embedding 模型目录包含 `model.onnx` 和 `tokenizer.json`；项目会将其
 
 | 动作 | 端点 | 关键约束 |
 | --- | --- | --- |
-| 重命名 | `PUT …/sessions/{id}` | 标题非空且 ≤100 字符；`sessionId` 必须属于该知识库（越权返回 404 而不是 403，避免探测 ID 是否存在） |
-| 删除单条 | `DELETE …/sessions/{id}` | 同上；级联删除消息 |
+| 重命名 | `POST …/sessions/{id}` | 标题非空且 ≤100 字符；`sessionId` 必须属于该知识库（越权返回 404 而不是 403，避免探测 ID 是否存在） |
+| 删除单条 | `POST …/sessions/{id}/delete` | 同上；级联删除消息 |
 | 批量删除 | `POST …/sessions/batch-delete` | 1–100 条（上界防一次性拖库级删除）；返回 `deletedCount` 供前端核对 |
 | 导出 | `GET …/sessions/{id}/export` | 服务端生成 Markdown，前端只负责落盘 |
 
@@ -331,7 +331,7 @@ MyFirstMafAgent.Api/
 
 MVP 不应一开始就承担关键帧 VLM、复杂消息队列或多用户权限等非必要复杂度。先跑通“导入文档 → 检索 → 有来源的回答 → 保存笔记”。
 
-> 阶段 0–8 已落地；当前仍未完成的事项（Electron 打包/自动更新、插件与任务中心界面、混合检索、多用户认证、插件隔离等）统一收集在 **`docs/ROADMAP.md`**，按 P0–P3 排序，每项附现状与验收标准。
+> 阶段 0–8 已落地；当前仍未完成的事项（桌面壳打包/自动更新、插件与任务中心界面、混合检索、多用户认证、插件隔离等）统一收集在 **`docs/ROADMAP.md`**，按 P0–P3 排序，每项附现状与验收标准。
 
 ## 9. 当前 MVP 启动配置
 
@@ -376,7 +376,7 @@ PDF 和 DOCX 在 API 进程内提取文字；图片描述走当前选择的聊�
 
 前端使用 `cd FrontEnd/myfist-agent; npm run dev` 启动；API 默认地址为 `http://127.0.0.1:5056`。前端默认使用同源请求，Vite 通过 `server.proxy` 把 `/api`、`/mcp` 转发到 5056，因此不再需要设置 `VITE_API_BASE_URL`。先启动并确认 `/api/health` 返回数据库已连接，再上传资料。API 路由按领域定义在 `MyFirstMafAgent.Api/Endpoints/`；`/api/search` 提供显式相似度检索，`/api/chat` 会自动检索并返回引用。知识库问答历史支持会话重命名、单条/批量删除和 Markdown 导出，具体路由见前端 README。
 
-发布形态有两种：`MyFirstMafAgent.Api`（控制台 + 自动打开浏览器）与 Electron 桌面壳（`desktop-electron/`，把同一份 API 当作 sidecar 子进程拉起）。前端 `vite.config.ts` 使用 `base: './'`，构建产物由 `ApiHost` 通过 `wwwroot` 托管；`scripts/Publish-Portable.ps1` 负责构建前端、`dotnet publish`（self-contained win-x64，非 AOT）、复制 `wwwroot` 并校验便携 PostgreSQL 目录/Embedding 模型——`-Target desktop` 发布的就是 **API 本体**，放到 `publish/desktop`，Electron 从那里拉起 sidecar。安装包由 electron-builder（NSIS）生成：壳只打 `main.js`/`preload.js`，后端通过 `extraResources` 整体放到 `resources/api`；`scripts/Build-ElectronInstaller.ps1` 一把梭（发布 + 打包），产物在 `publish/releases`。便携库**就地**从发布目录的 `ExternalTools/pgSQL/<rid>/` 运行（安装路径含中文时镜像到 `%LOCALAPPDATA%\MyFirstMafAgentData\pgsql` 再跑，见下），数据与日志落在 `%LOCALAPPDATA%\MyFirstMafAgentData` 下；`postgres.exe` 因此会占住安装目录（非 ASCII 安装目录除外，那时它跑的是镜像副本），升级/卸载必须先停掉它（§9.8 的 `--stop-portable-postgres` 就是干这个的）。
+发布形态有两种：`MyFirstMafAgent.Api`（控制台 + 自动打开浏览器）与 Tauri 2 桌面壳（`desktop-tauri/`，把同一份 API 当作 sidecar 子进程拉起）。前端 `vite.config.ts` 使用 `base: './'`，构建产物由 `ApiHost` 通过 `wwwroot` 托管；`scripts/Publish-Portable.ps1` 负责构建前端、`dotnet publish`（self-contained win-x64，ReadyToRun，非 AOT）、复制 `wwwroot` 并校验便携 PostgreSQL 目录/Embedding 模型——`-Target desktop` 发布的就是 **API 本体**，放到 `publish/desktop`，Tauri 从那里拉起 sidecar。安装包由 Tauri bundler（NSIS）生成：壳本体编成 `Zhijian.exe`，后端通过 `bundle.resources` 整体映射到 `resources\api`；`scripts\Build-TauriInstaller.ps1` 一把梭（发布 + 清理运行期数据 + 打包），产物在 `publish/releases`。便携库**就地**从发布目录的 `ExternalTools/pgSQL/<rid>/` 运行（安装路径含中文时镜像到 `%LOCALAPPDATA%\MyFirstMafAgentData\pgsql` 再跑，见下），数据与日志落在 `%LOCALAPPDATA%\MyFirstMafAgentData` 下；`postgres.exe` 因此会占住安装目录（非 ASCII 安装目录除外，那时它跑的是镜像副本），升级/卸载必须先停掉它（§9.8 的 `--stop-portable-postgres` 就是干这个的）。
 
 
 发布目录**不能放在桌面/文档/下载**：安全软件的文件防护与 Windows「受控文件夹访问」会阻止从这些位置启动的未签名程序写入用户目录，便携数据库初始化会失败。`PortablePostgresHost` 按用户数据目录 → 临时目录 → 公共程序数据 → 用户主目录 → `{程序目录}\App_Data`（便携兜底）的顺序挑一个可写的根目录，且**数据与日志路径必须是纯 ASCII**——`initdb` 在非 ASCII 数据目录下必然报 `FATAL: invalid byte sequence for encoding "UTF8"`，因为 Windows 下它把路径按 ANSI 代码页塞进启动 `postgres.exe` 的命令行。校验不通过时直接报错并给出改法，不会带着坏路径硬跑（顺带保住了"升级时 `postgres.exe` 不锁中文安装目录"）。也可用 `PortablePostgres:RootDirectory` 直接指定。
@@ -403,7 +403,7 @@ PDF 和 DOCX 在 API 进程内提取文字；图片描述走当前选择的聊�
 | `HostPipeline.cs` | 请求日志、异常处理、静态前端、REST/MCP/OpenAPI 映射与 SPA 回退 |
 | `DatabaseInitializer.cs` | 建表/补列、恢复中断资料、加载设置、注册向量规格、准备默认索引 |
 
-新增宿主（Electron sidecar 或新的渲染壳）**必须复用 `ApiHost.BuildAsync`**，不得复制服务注册或中间件；宿主差异只体现在监听地址、窗口生命周期和用户数据目录参数上。桌面壳现在只有 Electron 一种实现；进程内嵌 Kestrel 的 `MyFirstMafAgent.Desktop`（Photino + Velopack）已整工程删除，不要再把它当作可用入口。
+新增宿主（Tauri sidecar 或新的渲染壳）**必须复用 `ApiHost.BuildAsync`**，不得复制服务注册或中间件；宿主差异只体现在监听地址、窗口生命周期和用户数据目录参数上。桌面壳现在只有 Tauri 2 一种实现；进程内嵌 Kestrel 的 `MyFirstMafAgent.Desktop`（Photino + Velopack）与初代 Electron 壳均已删除，不要再把它们当作可用入口。
 
 依赖方向为 `Endpoints/Adapters → Application → Domain`，`Infrastructure` 实现应用与领域端口。可用以下命令持续检查（Domain 不得引用 SqlSugar/ASP.NET Core/Application，Application 不得引用 SqlSugar/Infrastructure，Endpoints 不得直接使用 SqlSugar）：
 
@@ -413,37 +413,39 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Check-Architecture.p
 
 阶段 0 的性能与向量索引基线已采集完成（历史数据随 `docs/PHASE0-BASELINE.md` 于 2026-11 清理，结论保留）；该基线完成前定下的规矩不变：不得以“加线程”“换向量库”作为性能结论。
 
-### 9.2 桌面宿主：Electron sidecar（阶段 2）
+### 9.2 桌面宿主：Tauri 2 壳 + 本地反向代理
 
-Electron.NET 现阶段不能作为基线：`ElectronNET.Core` 最新为 `0.6.0`（预览重写版），`ElectronNET.API` 停留在 Electron 23。按方案启用既定备选方案——**原生 Electron 主进程 + .NET API sidecar**，REST/MCP 契约完全不变。控制台入口保留为无界面/调试入口，桌面端只保留这一条路径（旧的 Photino 壳与 Velopack 打包已删除）。
+Electron.NET 不能作为基线（`ElectronNET.API` 停留在 Electron 23），而把 Chromium 打进安装包对本项目也过重。现在的实现是 **Tauri 2 壳 + .NET API sidecar**：Rust 主进程复用系统 WebView2，壳本体约 6.6 MB，通过 HTTP/MCP 契约与后端通信。控制台入口保留为无界面/调试入口，桌面端只保留这一条路径。
 
 | 组件 | 位置 | 说明 |
 | --- | --- | --- |
-| Electron 主进程 | `desktop-electron/main.js` | 单实例锁、专属端口（默认 5056，占用时回退随机）、一次性令牌、子进程生命周期、**15 秒存活看护与自动重连**、外链拦截、菜单与退出、**托盘常驻与待办提醒投递** |
-| Preload | `desktop-electron/preload.js` | 白名单：`desktopHost.platform`、`desktopHost.openExternal`；**不**下发令牌 |
-| 本机鉴权 | `Hosting/DesktopSecurity.cs` | `X-Api-Token` 仅覆盖 `/api`；固定时间比较；未配置令牌时整体禁用。`/mcp` 走独立的客户端密钥体系（见 §9.10.3） |
-| 启动契约 | `Hosting/DesktopHostArguments.cs` | `--desktop-ready-file`、`--desktop-data-root`；ready 文件只含 `url`/`pid`，不含令牌 |
+| Tauri 主进程 | `desktop-tauri/src/main.rs` | 单实例、插件注册、托盘/窗口/后端生命周期、后台模式保活 |
+| 后端看护 | `desktop-tauri/src/backend.rs` | 专属端口（默认 5056，占用时 +1..+16 或随机）、一次性令牌、子进程拉起、ready/health 轮询、**15 秒存活看护与自动重连**、退出时停 API 与便携库 |
+| 本地反向代理 | `desktop-tauri/src/proxy.rs` | 绑定 `127.0.0.1:0`，注入 `X-Api-Token`，流式转发 SSE/视频；只接受 Tauri 页面与本地 Vite 开发页来源，其它 `Origin` 返回 403 |
+| 前端桥 | `desktop-tauri/src/window.rs` | 初始化脚本暴露 `window.desktopHost` 与 `window.__ZHIJIAN_API_BASE__`；不向渲染进程下发令牌 |
+| 本机鉴权 | `Hosting/DesktopSecurity.cs` | `X-Api-Token` 仅覆盖 `/api`；固定时间比较；未配置令牌时整体禁用。服务端长期密钥可在网页经 `/api/auth/bootstrap/*` 首次初始化管理员账号（昵称/账号/密码，PBKDF2 落库），之后经 `/api/auth/login` 用账号密码换取 HttpOnly 会话 Cookie（见 `Hosting/WebAuthService.cs`），桌面一次性令牌不开放网页登录；`/mcp` 走独立的客户端密钥体系（见 §9.10.3） |
+| 启动契约 | `Hosting/DesktopHostArguments.cs` | `--desktop-ready-file`、`--desktop-data-root`；ready 文件只含 `url`/`pid`，不含令牌，且文件名带 PID 避免读到上次残留 |
 | 控制面 | `Endpoints/DesktopEndpoints.cs` | `GET /api/desktop/info`、`POST /api/desktop/shutdown`（仅桌面模式注册） |
-| 渲染安全 | `ApiHost` + `DESKTOP_STRICT_CSP=1` | 严格 CSP 响应头；`contextIsolation`/`sandbox` 开启、`nodeIntegration` 关闭 |
+| 渲染安全 | `ApiHost` + `DESKTOP_STRICT_CSP=1` | 严格 CSP 响应头；Tauri capability 只授予 `core:default`，敏感命令全部在 Rust 侧 |
 
-启动顺序：API（专属端口默认 5056，被占用时回退随机端口；便携库由 API 在自己的启动流程里拉起）→ 轮询 ready 文件 → 轮询 `/api/health` → 创建窗口。退出顺序：`POST /api/desktop/shutdown` → 等待 API 退出（≤20s）→ 强制结束；`ApplicationStopping` 只停止本次启动的便携库实例，外部 PostgreSQL 不受影响。
+启动顺序：解析数据根 → 启动本地反向代理 → 创建 splash/主窗口 → 接管或拉起 API（专属端口优先；便携库由 API 自己的启动流程拉起）→ 轮询 ready 文件与 `/api/health` → 写入 `backend_url` 并显示主窗口。退出顺序：`POST /api/desktop/shutdown` → 等待 API 退出 → 必要时 `--stop-portable-postgres`；`ApplicationStopping` 只停止本次启动的便携库实例，外部 PostgreSQL 不受影响。
 
-令牌不入 URL、日志、ready 文件或渲染进程；主进程用 `webRequest.onBeforeSendHeaders` 注入请求头，因此前端 `services/api/http.ts` 里的请求层无需改动。
+令牌不入 URL、日志、ready 文件或渲染进程；Rust 代理在转发时注入请求头，前端只拿到代理地址，因此 `services/api/http.ts` 只改 base URL 解析。代理换端口对页面透明，后端重启也不需要重新加载前端。
 
-**关窗口不再退出进程（用户可感知的语义变更）**：点 × 默认只 `hide()` 到托盘，否则「关窗后到点还能提醒」不成立。改回原语义的开关是设置页「关闭窗口时最小化到托盘」（`desktop-prefs.json` 的 `closeToTray`，默认开）；托盘建不起来时该开关自动失效（不拦 `close`），避免留下一个用户既看不见也关不掉的进程。真正退出只能走托盘菜单「退出」或系统关机。
+**关窗口不再退出进程（用户可感知的语义变更）**：点 × 默认只隐藏到托盘，否则「关窗后到点还能提醒」不成立。改回原语义的开关是设置页「关闭窗口时最小化到托盘」（`desktop-prefs.json` 的 `closeToTray`，默认开）；`CloseRequested` 在 `prevent_close()` 前会检查该偏好与托盘是否存在。真正退出只能走托盘菜单「退出」或系统关机。
 
-**待办提醒的投递链路在壳里，不在渲染进程**：窗口隐藏到托盘后渲染进程虽然还在，但设计上不允许它拿令牌，所以提醒只能由主进程发：
+**待办提醒的投递链路在壳里，不在渲染进程**：窗口隐藏到托盘后渲染进程虽然还在，但设计上不允许它拿令牌，所以提醒只能由 Rust 侧发：
 
 ```
 TodoReminderScheduler（服务端，睡到 next_remind_at）
    └─ CAS 推进成功 → TodoReminderStream.Publish
-        └─ GET /api/todos/events（SSE，主进程 fetch 订阅）
-             └─ Notification（AUMID = appId）→ 失败则 tray.displayBalloon → 再失败只记日志
+        └─ GET /api/todos/events（SSE，Rust 侧经代理订阅）
+             └─ tauri-plugin-notification；失败只记日志，不阻断事件循环
 ```
 
 壳启动与每次重连前都会先调 `GET /api/todos/due` 补发：睡眠/关机期间错过的提醒靠它找回，不依赖服务端重放。`--background` 启动（计划任务拉起）只建托盘、不建窗口、不启用自动更新，且不弹任何错误框。
 
-**系统计划任务只一条，名为 `Zhijian-TodoNext`**（`desktop-electron/todoTasks.js`）：由 `GET /api/todos/next-wake` 给出下一条提醒，写入 UTF-16 XML 后 `schtasks /Create /XML /F` 覆盖注册；无待办时删除。用 XML 而非 `/ST + /SD`，是因为后者日期格式随系统区域变化，中文/日文机器上会解析失败。`StartBoundary` 必须是**本地时间、无时区**，写成 UTC 会让东八区晚 8 小时才响。`LogonType=InteractiveToken` + `RunLevel=LeastPrivilege` 保证全程不弹 UAC；`WakeToRun=false` 不唤醒睡眠中的机器。注册失败（企业策略禁用）只记日志并降级为「仅在应用运行时提醒」，不阻断任何其它功能。卸载时 `installer.nsh` 会删掉这条任务。
+**系统计划任务只一条，名为 `Zhijian-TodoNext`**（`desktop-tauri/src/todo_tasks.rs`）：由 `GET /api/todos/next-wake` 给出下一条提醒，写入 UTF-16LE BOM XML 后 `schtasks /Create /XML /F` 覆盖注册；无待办时删除。用 XML 而非 `/ST + /SD`，是因为后者日期格式随系统区域变化，中文/日文机器上会解析失败。`StartBoundary` 必须是**本地时间、无时区**，写成 UTC 会让东八区晚 8 小时才响。`LogonType=InteractiveToken` + `RunLevel=LeastPrivilege` 保证全程不弹 UAC；`WakeToRun=false` 不唤醒睡眠中的机器。注册失败（企业策略禁用）只记日志并降级为「仅在应用运行时提醒」，不阻断任何其它功能。卸载时 `desktop-tauri/installer-hooks.nsh` 会删掉这条任务。
 
 **同一套待办能力对外有两个写入面，语义必须一致**：REST（界面用）与 MCP（外部 Agent 用，`Mcp/TodoMcpTools.cs` 的 `todo_list` / `todo_create` / `todo_update` / `todo_snooze`）。两者都走 `Application/Todos/TodoService`，因此校验、`next_remind_at` 计算、变更信号只有一份实现。MCP 那一侧多两件事：`todo_update` 是**部分更新**（没传的字段保持原值，显式清空传 `"-"`），以及用户输入类错误回 `{"error":"…"}` 而不是抛异常——外部 Agent 要能把原因转述给用户。能力用独立的 `todo:read` / `todo:write`，不复用 `knowledge:*`：一张日程表能拼出一个人在哪上班、什么时候看病，比资料更能画出他在干什么。
 
@@ -451,9 +453,9 @@ TodoReminderScheduler（服务端，睡到 next_remind_at）
 
 **`POST /api/todos/plan` 走同一条路**：它只是把「事实来源」从用户那句话换成学习画像（§9.17），产出同样是草稿、同样由用户确认后经 `/batch` 落库，因此幂等语义与自然语言建待办完全一致。模型在这里是**排期器而不是选题人**：提示词明确禁止排画像里没出现的主题；画像为空时直接 409，宁可不排也不凭空编一份计划。
 
-**渲染进程不能用 `window.prompt` / `window.confirm`**：Electron 的 `window_setup.cc` 直接让 `prompt()` 抛错（`prompt() is and will not be supported`），异常发生在业务 `try/catch` 之外，表现为"点了没反应"——新建专题、重命名专题、新建知识库、重命名对话、分身纠错都栽在这上面。`confirm()` 虽有实现，但它是同步的原生弹窗，样式与产品脱节，也无法区分危险操作。因此前端统一走 `src/services/dialog.ts` 的 `promptText()` / `confirmAction()`（Promise 化），由 `src/components/AppDialogHost.vue` 在 `App.vue` 根部渲染应用内对话框；新增交互时**不要再引入任何原生 `prompt/confirm/alert`**。
+**渲染进程不能用 `window.prompt` / `window.confirm`**：WebView2 不实现 `window.prompt`，调用会直接失败；`confirm()` 虽是同步原生弹窗，但样式与产品脱节，也无法区分危险操作。新建专题、重命名专题、新建知识库、重命名对话、分身纠错都必须走应用内对话框。因此前端统一走 `src/services/dialog.ts` 的 `promptText()` / `confirmAction()`（Promise 化），由 `src/components/AppDialogHost.vue` 在 `App.vue` 根部渲染；新增交互时**不要再引入任何原生 `prompt/confirm/alert`**。
 
-契约验证（不需要 Electron）：
+契约验证（不需要启动桌面壳）：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Test-DesktopContract.ps1 -ApiExe <published>\Zhijian.Api.exe
@@ -669,42 +671,42 @@ Embedding 使用 `Microsoft.ML.OnnxRuntime` 和 `Microsoft.ML.Tokenizers` NuGet 
 
 **同步失败不动游标**。游标只有在"批次被接受并写入"后才前进；失败时写 `last_status = failed` 并保留旧游标。否则一次瞬时故障会让整库重放。反过来，**部分条目失败仍然推进游标**：失败项的内容哈希没被更新，下次同步会重新判定；卡住不动的话，一片坏数据会让整条同步永久停摆。
 
-**受信任公钥放数据库，配置文件优先**。`appsettings` 在桌面应用里改不了（要重启且用户看不到），所以"运行期信任一个新发布者"必须落库：`plugin_trusted_keys` 表 + `PUT /api/plugins/trusted-keys/{keyId}`。两边在 `PluginTrustedKeyRegistry` 里合并，**配置项优先**（运维用配置文件可以压过库里的临时授权），库里这一行用 `config:` 前缀的 KeyId 表示不可删除。写入时严格校验：只接受 `ecdsa`/`rsa`，必须能被 `ImportFromPem` 解析，**含 `PRIVATE KEY` 的 PEM 直接拒绝**——谁能写库谁就能自签，签名就失去意义了。落库后立刻 `ReloadAsync`，新信任的发布者马上生效，不需要重启。
+**受信任公钥放数据库，配置文件优先**。`appsettings` 在桌面应用里改不了（要重启且用户看不到），所以"运行期信任一个新发布者"必须落库：`plugin_trusted_keys` 表 + `POST /api/plugins/trusted-keys/{keyId}`。两边在 `PluginTrustedKeyRegistry` 里合并，**配置项优先**（运维用配置文件可以压过库里的临时授权），库里这一行用 `config:` 前缀的 KeyId 表示不可删除。写入时严格校验：只接受 `ecdsa`/`rsa`，必须能被 `ImportFromPem` 解析，**含 `PRIVATE KEY` 的 PEM 直接拒绝**——谁能写库谁就能自签，签名就失去意义了。落库后立刻 `ReloadAsync`，新信任的发布者马上生效，不需要重启。
 
 **指纹不是安全边界**：`指纹 = SHA-256(规范化 PEM) 前 16 位`，只是给人核对"库里这条和发布者公布的是不是同一把钥匙"用的。
 
-**新增端点**：`POST /api/plugins/{id}/drain`、`POST /api/plugins/{id}/sync-async`、`GET|PUT|DELETE /api/plugins/trusted-keys[/{keyId}]`；`GET /api/plugins/{id}` 增加 `inFlightInvocations`、`draining`、`trustedKey`。
+**新增端点**：`POST /api/plugins/{id}/drain`、`POST /api/plugins/{id}/sync-async`、`GET /api/plugins/trusted-keys`、`POST /api/plugins/trusted-keys/{keyId}`、`POST /api/plugins/trusted-keys/{keyId}/delete`；`GET /api/plugins/{id}` 增加 `inFlightInvocations`、`draining`、`trustedKey`。
 
 **新增配置**（`Plugins` 节）：`DrainTimeoutSeconds`（0–600）、`ScheduledSyncEnabled`、`MinScheduledSyncIntervalSeconds`（30–86400）。
 
-### 9.8 桌面交付：Electron 安装包（阶段 10）
+### 9.8 桌面交付：Tauri NSIS 安装包（阶段 10）
 
-阶段 9 删掉了 Photino 壳与 Velopack。桌面端从"能跑"到"能交付"只差打包，本阶段补上：
+阶段 9 删掉了 Photino 壳与 Velopack。桌面端从"能跑"到"能交付"只差打包，本阶段补上；桌面壳后来又从 Electron 换成 Tauri，交付语义保持不变：
 
-**命名分三层，改名字时先分清是哪一层**（细节见 `desktop-electron/electron-builder.yml` 顶部注释）：
+**命名分三层，改名字时先分清是哪一层**（细节见 `desktop-tauri/tauri.conf.json` 与 `desktop-tauri/README.md`）：
 
 | 层 | 值 | 改了会怎样 |
 | --- | --- | --- |
 | 产品显示名 | `知间-本地知识库`（`productName`） | 只影响控制面板/开始菜单/窗口标题/安装包文件名，安全 |
-| 磁盘上的名字 | `Zhijian` / `Zhijian.Api.exe`（`executableName`、`AssemblyName`） | 影响安装目录与所有启动脚本，**必须同步 15+ 处**（main.js / installer.nsh / Dockerfile / systemd / 各测试脚本） |
-| 身份与数据 | `appId`（`com.myfirstmafagent.desktop`）、`%LOCALAPPDATA%\MyFirstMafAgentData`、`%APPDATA%\myfirstmafagent-desktop` | 🔴 **不能改**：appId 变了 NSIS 的升级判定就断（`HKCU\Software\<UUID(appId)>` 里的 `InstallLocation`），数据目录变了用户全部资料立刻"消失" |
+| 磁盘上的名字 | `Zhijian` / `Zhijian.Api.exe`（`mainBinaryName`、`AssemblyName`） | 影响安装目录与所有启动脚本，**必须同步 backend.rs / installer-hooks.nsh / Dockerfile / systemd / 各测试脚本** |
+| 身份与数据 | `identifier`（`com.myfirstmafagent.desktop`）、`%LOCALAPPDATA%\MyFirstMafAgentData`、`%APPDATA%\myfirstmafagent-desktop` | 🔴 **不能改**：identifier 变了 NSIS 的升级判定就断，数据目录变了用户全部资料立刻"消失" |
 
 .NET 侧同样分两层：项目目录与命名空间 `MyFirstMafAgent.Api` 是源码组织（改一下要动几百个 `using`，收益为零），产物名由 `<AssemblyName>Zhijian.Api</AssemblyName>` 单独指定（任务管理器、`ENTRYPOINT dotnet Zhijian.Api.dll`、systemd `ExecStart` 都看它）。这个"目录名≠产物名"的分离是故意保留的，不是遗漏。
 
-**打包只做一件事：把已发布的 API 原样塞进安装包**。`electron-builder.yml` 里 `files` 只含 `main.js`/`preload.js`/`package.json`，后端通过 `extraResources` 从 `../publish/desktop` 映射到 `resources\api`——**不能打进 asar**，asar 内的 exe 无法作为子进程启动。`main.js` 本来就按 `process.resourcesPath/api` 找 exe，所以代码零改动。产物 `Zhijian-<version>-setup.exe` 约 310 MB，大头是自包含 .NET 运行时与便携 PostgreSQL 目录（`bin`/`lib`/`share` 三块必须整树带上，只拷 exe 会 `0xC0000135` 找不到 DLL）；NSIS 再用 LZMA 压到同一体积量级，因此首次安装需要十几秒。
+**打包只做一件事：把已发布的 API 原样塞进安装包**。`tauri.conf.json` 的 `bundle.resources` 把 `../publish/desktop/` 整体映射到 `resources\api`；`backend.rs` 在 Tauri resource 目录下找 `api/Zhijian.Api.exe`，找不到才回落到 `publish/desktop`。安装包的大头是自包含 .NET 运行时与便携 PostgreSQL 目录（`bin`/`lib`/`share` 三块必须整树带上，只拷 exe 会 `0xC0000135` 找不到 DLL），NSIS 用 LZMA 压缩。`mainBinaryName` 固定为 `Zhijian`，壳本身体积约 6.6 MB。
 
-**卸载钩子曾经是"有实现、没调用方"的死代码**。`PortablePostgresHost.TryStopForUninstall` 从 Velopack 时代就存在，删工程时唯一的调用点（`OnBeforeUninstallFastCallback`）一起没了，于是变成"文档说要接、代码没人调"。本阶段的接法刻意做得极薄：给 API 加一个一次性参数 `--stop-portable-postgres`，在 `Program.cs` **构建 Host 之前**处理（只调 `TryStopForUninstall(AppContext.BaseDirectory)` 然后 `return 0`），NSIS 的 `customUnInstall` 用 `nsExec::ExecToLog` 调它。这样安装器不需要知道便携库的数据目录/端口/连接串，**这些全部仍由 appsettings 决定**，避免两处配置漂移；用 `nsExec` 而不是 `ExecWait`，是为了卸载向导里不闪控制台窗口。
+**卸载钩子曾经是"有实现、没调用方"的死代码**。`PortablePostgresHost.TryStopForUninstall` 从 Velopack 时代就存在，删工程时唯一的调用点一起没了，于是变成"文档说要接、代码没人调"。接法刻意做得极薄：给 API 加一个一次性参数 `--stop-portable-postgres`，在 `Program.cs` **构建 Host 之前**处理（只调 `TryStopForUninstall(AppContext.BaseDirectory)` 然后 `return 0`），`installer-hooks.nsh` 的卸载段用 `nsExec::ExecToLog` 调它，同时删除 `Zhijian-TodoNext` 计划任务。这样安装器不需要知道便携库的数据目录/端口/连接串，**这些全部仍由 appsettings 决定**，避免两处配置漂移；用 `nsExec` 而不是 `ExecWait`，是为了卸载向导里不闪控制台窗口。
 
-**安装包不得包含运行时数据**。`Publish-Portable.ps1` 默认保留输出目录里的 `App_Data`（控制台/服务器重新发布时不丢 uploads 与已装插件），但对桌面目标不成立：数据根由 main.js 传 `--desktop-data-root` 指向 `%LOCALAPPDATA%\MyFirstMafAgentData`，`resources\api\App_Data` 永不被读取。因此打包前由 `scripts/Clear-BundledRuntimeData.ps1` 清掉 `pgdata`/`pglogs`/`uploads`/`oauth`/`plugins` 等运行期目录，`electron-builder.yml` 的 `extraResources.filter` 再排除一层 `App_Data/**`。2026-11-29 曾因此把 `publish\desktop` 的 52 MB 开发库打进安装包（内容为空库，但属于不该分发的东西）；修复后安装包里已无 `App_Data`。
+**安装包不得包含运行时数据**。`Publish-Portable.ps1` 默认保留输出目录里的 `App_Data`（控制台/服务器重新发布时不丢 uploads 与已装插件），但对桌面目标不成立：数据根由 `backend.rs` 传 `--desktop-data-root` 指向 `%LOCALAPPDATA%\MyFirstMafAgentData`，`resources\api\App_Data` 永不被读取。Tauri 的 `bundle.resources` 是整目录映射，不能像 `extraResources.filter` 那样排除子目录，所以**清理必须在打包前完成**：`Build-TauriInstaller.ps1` 在 `tauri build` 之前调用 `scripts/Clear-BundledRuntimeData.ps1` 清掉 `pgdata`/`pglogs`/`uploads`/`oauth`/`plugins` 等运行期目录，缺失或失败就直接终止构建。2026-11-29 曾因同类问题把 52 MB 开发库打进安装包，之后把清理固化成构建步骤。
 
-**顺序很重要**：`customUnInstall` 在 electron-builder 的 `un.install` 段里排在"删除已安装文件"之前（`uninstaller.nsh` 的 `!insertmacro customUnInstall` 紧跟 `setLinkVars`）。electron-updater 的升级也是先静默跑旧版卸载器，所以升级路径自动覆盖。实测：强杀 API 与 Electron 留下 10 个 `postgres.exe`，静默卸载后归零、安装目录删干净、`%LOCALAPPDATA%\MyFirstMafAgentData` 完好。
+**顺序很重要**：`installer-hooks.nsh` 用 `NSIS_HOOK_PREUNINSTALL` 在删除文件**之前**调 `--stop-portable-postgres`，并删除 `Zhijian-TodoNext`。Tauri 更新器安装新版本前也会先跑旧版卸载器，所以升级路径自动覆盖。验收时应确认：强杀 API 后静默卸载，`postgres.exe` 归零、安装目录删干净、`%LOCALAPPDATA%\MyFirstMafAgentData` 完好。
 
 **"装不上"的两个环境坑（都不是安装包的问题）**：
 
-- Windows「受控文件夹访问」会把 `桌面`/`文档`/`下载` 里的未签名程序拦下。NSIS 只回一个退出码 2、没有任何输出，`electron-builder` 的报错也只是 "process failed 2"。现象很迷惑：同样的安装包放到 `C:\Temp` 就能装。
-- NSIS 阶段要**执行**一个临时安装器来生成卸载器；所以构建目录同样不能在受保护目录。`scripts\Build-ElectronInstaller.ps1` 检测到这种情况就改在 `%TEMP%\maf-electron-build` 构建，再把 `*-setup.exe` 复制回 `publish\releases`（复制不受限制）。
+- Windows「受控文件夹访问」会把 `桌面`/`文档`/`下载` 里的未签名程序拦下。NSIS 只回一个退出码 2、没有任何输出。现象很迷惑：同样的安装包放到 `C:\Temp` 就能装。
+- NSIS 阶段要**执行**一个临时安装器来生成卸载器；所以构建目录同样不能在受保护目录。`Build-TauriInstaller.ps1` 把 `TEMP`/`TMP` 指向仓库内 `.build-temp`，构建完再把 `*-setup.exe` 复制回 `publish\releases`。
 
-**用户数据路径刻意保持不变**：`productName` 只写在 `electron-builder.yml` 里，没有写进 `package.json`，因此渲染进程的 `app.getPath('userData')` 仍是 `%APPDATA%\myfirstmafagent-desktop`，日志与 `api-ready.json` 的位置不会因为打包而漂移。真正的业务数据本来就在 `%LOCALAPPDATA%\MyFirstMafAgentData`，安装器用 `deleteAppDataOnUninstall: false` 显式固定不删。
+**用户数据路径刻意保持不变**：`state.rs` 把壳自己的偏好、更新 feed 与日志固定在 `%APPDATA%\myfirstmafagent-desktop` 与 `%LOCALAPPDATA%\MyFirstMafAgentData`，不随 `productName` / 安装目录漂移；`api-ready-<pid>.json` 也落在数据根下，避免读到上次残留。真正的业务数据本来就在 `%LOCALAPPDATA%\MyFirstMafAgentData`，卸载器不删除它。
 
 ### 9.9 平台抽象与多形态交付（阶段 11）
 
@@ -726,25 +728,26 @@ Embedding 使用 `Microsoft.ML.OnnxRuntime` 和 `Microsoft.ML.Tokenizers` NuGet 
 
 **便携 PostgreSQL 的五个平台坑**（都已经写进实现，动它之前先读）：
 
-- `pg_ctl` 的 stdout/stderr 不能重定向成管道：`postgres.exe` 会继承 pg_ctl 的标准句柄，只要它还活着管道写端就不关，父进程永远等不到 EOF——命令不返回、进程管理器里 `postgres.exe` 活得好好的、日志显示启动成功。`PgProcessRunner` 因此走 `cmd /d /s /c "... > out 2>&1"`（Unix 走 `/bin/sh -c`），重定向发生在创建子进程之前，句柄落在文件上。Electron 拉起 API 时 API 的 stdio 本身就是管道，这里必须绕开。
+- `pg_ctl` 的 stdout/stderr 不能重定向成管道：`postgres.exe` 会继承 pg_ctl 的标准句柄，只要它还活着管道写端就不关，父进程永远等不到 EOF——命令不返回、进程管理器里 `postgres.exe` 活得好好的、日志显示启动成功。`PgProcessRunner` 因此走 `cmd /d /s /c "... > out 2>&1"`（Unix 走 `/bin/sh -c`），重定向发生在创建子进程之前，句柄落在文件上。Tauri 拉起 API 时 API 的 stdio 本身就是管道，这里必须绕开。
 - `pg_ctl` 自己的输出文件与 `-l` 的服务器日志不能是同一个文件，否则 Windows 报 "The process cannot access the file because it is being used by another process"。
 - 不能以管理员权限运行：`initdb` 与 `postgres` 直接拒绝提权令牌。
 - 端口被占时日志报的是 `Permission denied` 而不是 `address already in use`；看到它就先去查那个端口，别按字面意思改权限。
 - 日志必须写在数据目录之外（`{便携根目录}/pglogs`）：数据目录会被 `initdb` 当作自己的地盘，日志混进去反而添乱。
 
-**容器口径**：Electron 不进镜像（容器里没有渲染需求），API 以框架依赖方式跑（运行镜像已有 .NET 运行时），ffmpeg 用 `apt` 装而**不随镜像塞副本**——正好由"回落 PATH"这条规则支撑。容器里必须用命令行 `--urls http://0.0.0.0:5056`，因为 `appsettings.json` 的 `Urls` 优先级高于 `ASPNETCORE_URLS`，环境变量压不住。
+**容器口径**：桌面壳不进镜像（容器里没有渲染需求），API 以框架依赖方式跑（运行镜像已有 .NET 运行时），ffmpeg 用静态二进制放在 `/usr/local/bin`（`mwader/static-ffmpeg` 构建阶段只拷 `/ffmpeg`；不用 apt 版是因为它的依赖树实测约 600 MB）——正好由"回落 PATH"这条规则支撑。容器里必须用命令行 `--urls http://0.0.0.0:5056`，因为 `appsettings.json` 的 `Urls` 优先级高于 `ASPNETCORE_URLS`，环境变量压不住。
 
 **发布脚本的两个默认行为**（都被真实需求逼出来的）：默认 `-SelfContained $true`（目标机不装 .NET）；默认删掉**其它平台**的原生二进制（`-KeepForeignRids` 可关闭），否则一个 Linux 包会白白带着 Windows 的 exe。
 
 ### 9.10 自动更新（阶段 11）
 
-`electron-updater` + `desktop-electron/updater.js`，其中 `createUpdater` 是一个**可注入依赖**的工厂（`app` / `autoUpdater` 都可从参数传入），这样才能在没有 Electron 的 Node 环境里断言安装顺序。
+`desktop-tauri/src/updater.rs`，不依赖 Node 侧更新库。feed 兼容两种格式：`latest.json`（`platforms.windows-x86_64.url` + 顶层可选 `sha512`）与旧版 `latest.yml`（`files[].url/sha512`）；semver 比较后后台下载，校验 sha512，再以 `/S` 静默安装并退出。
 
-三处设计是刻意的：
+四处设计是刻意的：
 
-1. **关掉 `autoInstallOnAppQuit`**。本应用的 `before-quit` 会 `preventDefault()` 再 `app.exit(0)`，那条退出路径**不会**执行安装器；留着自动安装只会造成"下载好了但永远不生效"。
-2. **安装顺序固定为 `stopApi → markQuitting → quitAndInstall`**。安装器要覆盖 `resources/api`，而便携 `postgres.exe` 会锁住目录（§9.8 的卸载钩子解决的是同一个问题的另一面）。顺序在测试里被显式断言，且 `beforeInstall` 抛错时**绝不会**调到安装器。
-3. **更新源三级覆盖**：`MAF_UPDATE_URL` → 用户数据目录 `update-feed.json` → 包内 `app-update.yml`。同一份安装包因此能服务 GitHub Releases、自建静态目录和离线内网发布点。
+1. **安装前必须先停 API**（sidecar + 便携库）。安装器要覆盖 `resources/api`，而便携 `postgres.exe` 会锁住目录；顺序固定为 `stop_api → 安装 → 退出`。
+2. **后台模式与调试构建不自动更新**。`--background` 只建托盘，不弹更新窗口；debug 构建直接跳过，避免开发时反复拉包。
+3. **周期检查**：启动后 20 秒首查，之后每 6 小时一次；用户手动检查走同一条代码路径。
+4. **更新源三级覆盖**：`MAF_UPDATE_URL` → 用户数据目录 `update-feed.json` → `https://github.com/1Oldcoin/KnowSpace/releases/latest/download`。同一份安装包因此能服务 GitHub Releases、自建静态目录和离线内网发布点。
 
 ### 9.10.1 启动速度（双击到看见界面）
 
@@ -754,7 +757,7 @@ Embedding 使用 `Microsoft.ML.OnnxRuntime` 和 `Microsoft.ML.Tokenizers` NuGet 
 
 | 阶段 | 优化前 | 优化后（日常启动） | 手段 |
 | --- | --- | --- | --- |
-| Electron 进程起来 → 能画界面 | ~1s | 同左（Electron/Chromium 自身开销，不可压缩） | — |
+| Tauri 壳启动 → 能画界面 | 壳本体 6.6 MB | 同左（复用系统 WebView2，不携带 Chromium） | — |
 | .NET 主机构建 + 便携 PostgreSQL 拉起 | 0.6–2.3s | 0.5–0.7s | `pg_ctl` 就绪探测从固定 500ms 改为 40ms 起步退避；`CREATE EXTENSION vector` 前先用 `pg_extension` 探询（幂等 DDL 每次要约 300ms） |
 | **数据库建表检查（CodeFirst + `IsAnyColumn`）** | **3.1–4.5s** | **0.7–0.8s** | **结构指纹快路径**（见下） |
 | 插件初始化 | 0.2s–30s（每个插件握手） | 移出关键路径 | 改到 `ApplicationStarted` 之后后台执行 |
@@ -768,7 +771,7 @@ Embedding 使用 `Microsoft.ML.OnnxRuntime` 和 `Microsoft.ML.Tokenizers` NuGet 
 
 **为什么把 MVID 也算进去**：只要有代码重新编译就重跑一次完整初始化。代价是每次升级后第一次启动慢一点（实测约 6s），换来的是「有人绕过实体直接手写 ALTER」这类情况不会被漏掉。应急开关 `MAF_FORCE_SCHEMA_INIT=1` 强制完整初始化。
 
-**启动画面**不是装饰，是让「点击已被接收」这件事在 150ms 内可见：`desktop-electron/splash.html` 是纯本地页面（不联网、不加载字体、不需要 preload），状态文案由主进程 `executeJavaScript` 写入。它在拉起后端**之前**创建，延迟 180ms 才显示（接管已在跑的后端时不该闪一下），主窗口 `ready-to-show` 时淡出销毁。要换成自己的 GIF 动画，把 `splash.gif` 放进 `desktop-electron\` 即可。
+**启动画面**不是装饰，是让「点击已被接收」这件事在 150ms 内可见：`FrontEnd/myfist-agent/public/splash.html` 是纯本地页面（不联网、不加载字体），随前端一起打进 `dist`；阶段文案由 `window.rs` 的 `set_splash_phase` 用 `eval` 写入。它在拉起后端**之前**创建，延迟 180ms 才显示（接管已在跑的后端时不该闪一下），主窗口就绪时淡出关闭。要换成自己的 GIF 动画，把 `splash.gif` 放进 `FrontEnd/myfist-agent/public/` 即可。
 
 ### 9.11 问答引用元数据（阶段 12）
 
@@ -878,7 +881,7 @@ Embedding 使用 `Microsoft.ML.OnnxRuntime` 和 `Microsoft.ML.Tokenizers` NuGet 
 
 **为什么不做成真正的两阶段提交**：导入的产物分散在 PG（元数据）、向量表（后续异步写入）和 `App_Data/uploads`（文件）三处，任何一处都可能因为磁盘满、进程被杀而停在中途——那已经不是代码能补偿的范畴（下次启动的清理任务才管得了）。补偿回滚的目标是"用户看到明确的失败，且库里不留半成品"，不是"任何时刻断电都一致"。
 
-**诚实的边界**：不导出对话历史（`sourceSessionId` 导入后清空）；"分享到市场"目前只是"把 zip 发出去"，托管与一键安装属于 `docs/ROADMAP.md` 的 D-3。另外 `DELETE /api/knowledge-bases/{id}` 目前不存在（只能删资料与笔记），清理验证用的一次性库只能重建数据库。
+**诚实的边界**：不导出对话历史（`sourceSessionId` 导入后清空）；"分享到市场"目前只是"把 zip 发出去"，托管与一键安装属于 `docs/ROADMAP.md` 的 D-3。知识库整库删除由 `POST /api/knowledge-bases/{id}` 提供，清理验证用的一次性库不必重建数据库。
 
 ### 9.14 容器化验收后修掉的两处缺陷
 
@@ -1011,7 +1014,7 @@ Embedding 使用 `Microsoft.ML.OnnxRuntime` 和 `Microsoft.ML.Tokenizers` NuGet 
 
 **提示必须自我解释，而且不能被挤掉**：`hints` 总数限 `MaxHints = 5`，且「共现不代表因果」这句排在孤岛笔记 / 空壳专题之前——读图口径的说明不能被低价值提示挤掉。这条顺序是有测试的。
 
-**前端**（`components/GraphView.vue`）："显示概念"默认**关**（"我有哪些资料"是主线），概念节点画成虚线菱形并在图例里单独标出，类型标签单独配色；右上角「抽取概念」排队并提示"排了几份"（不是"抽了几个"）；下方「概念纠错」面板提供改名 / 合并（选目标 + 确认框）/ 屏蔽（确认框，`danger` 语气）。指错后同时刷新列表与图谱——只刷一个会让两处对不上。对话框统一走 `services/dialog.ts`，不用 `window.prompt`（Electron 直接不支持）。
+**前端**（`components/GraphView.vue`）："显示概念"默认**关**（"我有哪些资料"是主线），概念节点画成虚线菱形并在图例里单独标出，类型标签单独配色；右上角「抽取概念」排队并提示"排了几份"（不是"抽了几个"）；下方「概念纠错」面板提供改名 / 合并（选目标 + 确认框）/ 屏蔽（确认框，`danger` 语气）。指错后同时刷新列表与图谱——只刷一个会让两处对不上。对话框统一走 `services/dialog.ts`，不用 `window.prompt`（WebView2 不实现）。
 
 **与 N3/N4 的关系**：实体层**不参与画像与学习计划**。把模型抽出的概念併入画像，"AI 说我在学 C#"就再也回溯不到具体计数（见 §9.17 的同一条底线）。
 
@@ -1063,7 +1066,7 @@ Embedding 使用 `Microsoft.ML.OnnxRuntime` 和 `Microsoft.ML.Tokenizers` NuGet 
 
 | 面 | 使用者 | 凭据 | 生命周期 |
 | --- | --- | --- | --- |
-| `/api` | 桌面窗口内的前端 | 桌面一次性令牌（`X-Api-Token`） | 每次启动重新生成，进程退出即失效 |
+| `/api` | 桌面窗口内的前端；服务端部署的浏览器 | 桌面一次性令牌（`X-Api-Token`）；服务端长期令牌 `Server:ApiToken` / `MAF_SERVER_TOKEN`（仅首次初始化管理员账号），或账号密码登录换取的 HttpOnly 会话 Cookie | 桌面令牌每次启动重新生成；网页会话默认 12 小时且重启失效；管理员口令只存 PBKDF2 散列 |
 | `/mcp` | 外部智能体（Cursor、Claude Desktop、自研 Agent） | 客户端密钥（`Authorization: Bearer` 或 `X-Api-Key`） | 长期有效，可轮换、可停用、可删除 |
 
 **闸门顺序固定**：认证（401）→ 启停（403）→ 限流（429 + `Retry-After`）→ 工具准入（200 + JSON-RPC 错误）→ 审计（旁路写入）。
@@ -1087,7 +1090,7 @@ Embedding 使用 `Microsoft.ML.OnnxRuntime` 和 `Microsoft.ML.Tokenizers` NuGet 
 
 | 口子 | 不修会怎样 | 修法 |
 | --- | --- | --- |
-| `/api` 在服务端模式下**完全不鉴权** | 桌面令牌只由 Electron 宿主注入；云端没人发它 → 扫到端口即可读写全部资料、问答历史，甚至读改 LLM 密钥 | `Server:ApiToken` / `MAF_SERVER_TOKEN`（长期令牌），或反向代理认证后注入 `X-Api-Token` |
+| `/api` 在服务端模式下**完全不鉴权** | 桌面令牌只由 Tauri 壳的本地代理注入；云端没人发它 → 扫到端口即可读写全部资料、问答历史，甚至读改 LLM 密钥 | `Server:ApiToken` / `MAF_SERVER_TOKEN`（长期令牌）：浏览器首次用该密钥初始化管理员账号，之后用账号密码登录换取 HttpOnly 会话 Cookie；脚本/反代仍可用 `X-Api-Token` |
 | 鉴权失败**无上限** | 客户端密钥是 256 位随机值猜不中，但失败请求能打满日志/磁盘并形成无上限重试流量 | `Application/Agents/AgentAuthThrottle.cs`：按来源 IP 计失败，超限封禁（默认 30 次/分 → 封 300 秒），成功即清零 |
 | **反向代理下回环判定被欺骗** | `RemoteIpAddress` 恒为代理地址 → ① 审计来源 IP 全变 `127.0.0.1`，无法溯源；② `/api/desktop/shutdown` 的回环校验放行，**公网任何人都能关掉服务** | `Server:TrustForwardedHeaders` + `KnownProxies`，`UseForwardedHeaders` 放在管线最前 |
 
@@ -1096,7 +1099,7 @@ Embedding 使用 `Microsoft.ML.OnnxRuntime` 和 `Microsoft.ML.Tokenizers` NuGet 
 - `Server:AllowAnonymousHealth`（默认关）——云端需要让 LB / `HEALTHCHECK` 探活时不带令牌，但只放行 `/api/health` 一个精确路径，`/api/healthz`、`/api/settings` 仍然要令牌。
 - `Server:HideServerHeader`（默认开）——移除 `Server: Kestrel`，配合全局 `X-Content-Type-Options`、`X-Frame-Options: DENY`、`Referrer-Policy` 三个响应头，减少扫描器能拿到的指纹。
 
-令牌解析优先级：`Desktop:ApiToken` > `DESKTOP_API_TOKEN` > `MAF_SERVER_TOKEN` > `Server:ApiToken`。桌面 host 生成的一次性令牌永远压过配置文件里的静态值——否则「每次启动轮换」这个性质会被一份写在磁盘上的 token 悄悄抹掉。
+令牌解析优先级：`Desktop:ApiToken` > `DESKTOP_API_TOKEN` > `MAF_SERVER_TOKEN` > `Server:ApiToken`。桌面 host 生成的一次性令牌永远压过配置文件里的静态值——否则「每次启动轮换」这个性质会被一份写在磁盘上的 token 悄悄抹掉。网页登录只对来自 `MAF_SERVER_TOKEN` / `Server:ApiToken` 的长期密钥开放（`DesktopSecurityOptions.WebLoginEnabled`）；长期密钥只用于首次初始化管理员账号（`/api/auth/bootstrap/verify-key`、`/api/auth/bootstrap/register`），初始化后登录 `/api/auth/login` 只校验账号密码；登录会话保存在内存，默认 12 小时过期，`/api/auth/status|login|logout|bootstrap/verify-key|bootstrap/register` 五个精确路径免令牌。
 
 完整的部署步骤、三种形态（Docker / systemd / Windows 服务）、客户端接入（Cursor / Claude Desktop / 自研 Agent）与密钥生命周期见 [`docs/CLOUD-DEPLOYMENT.md`](docs/CLOUD-DEPLOYMENT.md)。
 
@@ -1239,7 +1242,7 @@ Embedding 使用 `Microsoft.ML.OnnxRuntime` 和 `Microsoft.ML.Tokenizers` NuGet 
 
 - 聊天模型工具（`AvatarToolSource`，分类 `avatar`）：`avatar_get_persona`（素材/洞察/完备度概览）、`avatar_feed`（沉淀一段素材）、`avatar_digest`（触发分析）、`avatar_ask_as_me`（以第一人称代答）。
 - MCP 工具（`AvatarMcpTools`）：`avatar_get_persona`、`avatar_feed`、`avatar_digest`、`avatar_ask_as_me`、`avatar_list_fragments`，让其他智能体读取分身或写入素材。
-- HTTP 端点：`GET /api/avatar`（总览）、`PUT /api/avatar/profile`、`GET/POST /api/avatar/fragments`、`POST /api/avatar/fragments/bulk`、`POST /api/avatar/fragments/upload`、`DELETE /api/avatar/fragments/{id}`、`GET/DELETE /api/avatar/insights`、`POST /api/avatar/digest`、`GET/POST /api/avatar/chat/sessions`、`GET /api/avatar/chat/sessions/{id}/messages`、`DELETE /api/avatar/chat/sessions/{id}`、`POST /api/avatar/chat`；另有保留的 `/experiences`、`/behaviors`、`/relationships`、`/simulations`。
+- HTTP 端点：`GET /api/avatar`（总览）、`POST /api/avatar/profile`、`GET/POST /api/avatar/fragments`、`POST /api/avatar/fragments/bulk`、`POST /api/avatar/fragments/upload`、`POST /api/avatar/fragments/{id}`（删除）、`GET/POST /api/avatar/insights`、`POST /api/avatar/digest`、`GET/POST /api/avatar/chat/sessions`、`GET /api/avatar/chat/sessions/{id}/messages`、`POST /api/avatar/chat/sessions/{id}`（删除）、`POST /api/avatar/chat`；另有保留的 `/experiences`、`/behaviors`、`/relationships`、`/simulations`。
 
 ### 11.5 边界与伦理
 

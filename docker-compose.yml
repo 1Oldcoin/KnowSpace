@@ -9,9 +9,8 @@
 #       适合：要独立备份/扩容、要跑多副本、或已有托管 PostgreSQL
 #
 #   启动后自检：curl -s http://127.0.0.1:5056/api/health → {"status":"ok",...}
-#   ⚠ 不要期待浏览器界面：/api 需要 X-Api-Token，浏览器里没人注入它，页面只会一片 401。
-#     容器版的实际用途是跑 MCP 服务端 + curl 管理。要界面见 docs/CLOUD-DEPLOYMENT.md
-#     §3.1（反代注入令牌）或 §3.7.1（SSH 隧道 + 桌面形态）。
+#   浏览器界面：配置 MAF_SERVER_TOKEN 后，首次打开页面用该密钥初始化管理员账号（昵称/账号/密码），
+#     之后使用账号密码登录；也可继续用 curl / 反代注入 X-Api-Token。公网部署请先按 docs/CLOUD-DEPLOYMENT.md 配好 TLS。
 #
 # 三条安全前提（对外暴露前必读 docs/CLOUD-DEPLOYMENT.md）：
 #   1. 端口默认只绑 127.0.0.1。对外请用 nginx/Caddy 上 TLS 再反代，别直接把 5056 映射到 0.0.0.0。
@@ -46,7 +45,7 @@ services:
       - "127.0.0.1:${APP_PORT:-5056}:5056"
     environment:
       # --- 身份与对外地址 ---
-      # 保护 /api（openssl rand -hex 32）。必须设，否则服务端形态拒绝启动。
+      # 保护 /api，同时是网页登录的访问密钥（openssl rand -hex 32）。必须设，否则服务端形态拒绝启动。
       MAF_SERVER_TOKEN: "${MAF_SERVER_TOKEN:-}"
       # 宿主形态：容器里必须显式 Server。Auto 只在"监听非回环地址"时才推断为 Server，
       # 而 --urls 是 0.0.0.0，能推断出来；显式写死是为了让"漏配令牌就拒绝启动"始终生效。

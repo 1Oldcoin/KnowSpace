@@ -26,6 +26,14 @@ public sealed class ServerSecurityOptions
     /// <summary>
     /// 服务端 API 令牌。留空表示不启用（桌面模式、纯本机控制台调试）。
     /// 生产环境请用环境变量注入，不要写进 appsettings.json。
+    ///
+    /// <para>
+    /// 在服务端部署中它同时是首次初始化管理员账号的访问密钥：浏览器先在
+    /// <c>POST /api/auth/bootstrap/verify-key</c> 校验该密钥，再通过
+    /// <c>POST /api/auth/bootstrap/register</c> 注册昵称、账号和密码并获得 HttpOnly 会话 Cookie。
+    /// 初始化完成后，网页登录改为账号密码（<c>POST /api/auth/login</c>），不再使用该密钥直接登录。
+    /// 桌面宿主的一次性令牌（<c>DESKTOP_API_TOKEN</c>）不会开放网页登录。
+    /// </para>
     /// </summary>
     public string ApiToken { get; set; } = string.Empty;
 
@@ -120,14 +128,14 @@ public sealed class ServerSecurityOptions
     /// </para>
     ///
     /// <para>
-    /// 端口被占用时不会导致启动失败：Electron 主进程会先探测，
-    /// 占用了就自动回退到随机端口（见 <c>desktop-electron/main.js</c> 的 startApi）。
+    /// 端口被占用时不会导致启动失败：Tauri 壳会先探测，
+    /// 占用了就自动回退到随机端口（见 <c>desktop-tauri/src/backend.rs</c> 的 choose_listen_url）。
     /// 想恢复「每次随机」只需把本项改成 <c>0</c>，或设环境变量
     /// <c>MAF_FIXED_LOCAL_PORT=0</c>。
     /// </para>
     ///
     /// <para>
-    /// <b>仅桌面版（Electron）读取本项</b>；Linux / Docker / systemd 的监听地址由
+    /// <b>仅桌面版（Tauri）读取本项</b>；Linux / Docker / systemd 的监听地址由
     /// <c>--urls</c> 决定，与本项无关。
     /// </para>
     /// </summary>

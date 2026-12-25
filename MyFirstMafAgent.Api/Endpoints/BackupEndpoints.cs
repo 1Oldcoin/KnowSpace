@@ -12,7 +12,7 @@ namespace MyFirstMafAgent.Api.Endpoints;
 ///   <item><c>GET /api/backup/export</c>：直接下载 zip（边生成边写响应体，不落中间整包）；</item>
 ///   <item><c>POST /api/backup/inspect</c>：上传后先看清单，不落盘；</item>
 ///   <item><c>POST /api/backup/restore</c>：校验并暂存，重启后生效；</item>
-///   <item><c>DELETE /api/backup/restore</c>：取消待应用的恢复包。</item>
+///   <item><c>POST /api/backup/restore/cancel</c>：取消待应用的恢复包。</item>
 /// </list>
 /// </summary>
 public static class BackupEndpoints
@@ -129,7 +129,7 @@ public static class BackupEndpoints
             }
         }).DisableAntiforgery();
 
-        group.MapDelete("/restore", (IBackupService backup) =>
+        group.MapPost("/restore/cancel", (IBackupService backup) =>
             backup.CancelPendingRestore()
                 ? Results.Ok(new { cancelled = true })
                 : Results.NotFound(new { error = "没有待应用的恢复包。" }));

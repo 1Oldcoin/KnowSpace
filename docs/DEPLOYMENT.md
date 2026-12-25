@@ -9,11 +9,11 @@
 
 | 形态 | 产物 | 说明 |
 | --- | --- | --- |
-| **控制台版** | `publish/console`（win-x64）或 `publish/console-<rid>` | 只跑 API + `wwwroot`，启动后自动开浏览器。**不依赖 Electron**。 |
-| **桌面版** | NSIS 安装包（Windows）/ 各平台 electron-builder 产物 | Electron 壳把同一份 API 当 sidecar 拉起。壳只负责窗口与令牌注入，不含业务逻辑。 |
-| **容器版** | OCI 镜像 | 只跑 API + `wwwroot`。**不含 Electron**，通常连外部 PostgreSQL。 |
+| **控制台版** | `publish/console`（win-x64）或 `publish/console-<rid>` | 只跑 API + `wwwroot`，启动后自动开浏览器。**不依赖桌面壳**。 |
+| **桌面版** | NSIS 安装包（Windows，Tauri bundler） | Tauri 壳把同一份 API 当 sidecar 拉起。壳只负责窗口与令牌注入，不含业务逻辑。 |
+| **容器版** | OCI 镜像 | 只跑 API + `wwwroot`。**不含桌面壳**，通常连外部 PostgreSQL。 |
 
-Electron 自身已经跨平台，所以「桌面版」不需要后端做额外适配；**需要适配的是后端里那些与平台绑定的原生二进制**（便携数据库、ffmpeg）。
+Tauri 壳本身跨平台，但当前只配置了 Windows NSIS 产物，所以「桌面版」不需要后端做额外适配；**需要适配的是后端里那些与平台绑定的原生二进制**（便携数据库、ffmpeg）。
 
 ## 2. 后端是一体的：API + 数据库 + 模型
 
@@ -108,7 +108,7 @@ ExternalTools/<tool>/<工具名>[.exe]             ← 旧版单平台布局
 ## 5. 发布命令
 
 ```powershell
-# Windows 控制台 + Electron sidecar（历史行为，输出 publish/console 与 publish/desktop）
+# Windows 控制台 + Tauri sidecar（输出 publish/console 与 publish/desktop）
 powershell -ExecutionPolicy Bypass -File scripts\Publish-Portable.ps1 -Target all -Runtime win-x64
 
 # Linux 控制台包（输出 publish/console-linux-x64）
@@ -135,9 +135,8 @@ docker compose up -d --build
 # 自检：curl -s http://127.0.0.1:5056/api/health
 ```
 
-> 容器与 systemd 形态下 `MAF_SERVER_TOKEN` 会保护 `/api`，而浏览器里没有注入 `X-Api-Token` 的代码，
-> 所以**打开页面会是全 401**。这两种形态的实际用途是跑 MCP 服务端 + curl 管理；
-> 要界面请用反向代理注入令牌，或 SSH 隧道 + 桌面形态，见 [`CLOUD-DEPLOYMENT.md`](CLOUD-DEPLOYMENT.md) §3.1 / §3.7。
+> 容器与 systemd 形态下 `MAF_SERVER_TOKEN`（或 `Server:ApiToken`）保护 `/api`。浏览器首次打开页面会先要求输入该密钥以初始化管理员账号（注册昵称、账号、密码），完成后自动进入界面；后续登录使用账号密码，密钥不再用于网页直接登录。桌面客户端由 Tauri 代理
+> 注入一次性令牌，无需填写。仍然支持反向代理注入 `X-Api-Token`，见 [`CLOUD-DEPLOYMENT.md`](CLOUD-DEPLOYMENT.md) §3.1。
 
 要改成「API + 独立数据库」：
 
@@ -164,10 +163,12 @@ ConnectionStrings__KnowledgeBase: "Host=db;Port=5432;Database=myfirstmafagent;Us
 
 | 决定 | 原因 |
 | --- | --- |
-| 不含 Electron | 容器里没有渲染需求 |
+| 不含桌面壳 | 容器里没有渲染需求 |
 | PostgreSQL 用 apt 装（PGDG 源），不打包便携树 | 便携树只有 `win-x64` 一份（65 MB），Linux 上还得自己编 pgvector；apt 的 `postgresql-17-pgvector` 把 `vector.so` 装进默认 `$libdir`，`CREATE EXTENSION` 零配置 |
 | **必须装 17 而不是 18** | `PortablePostgresHost.ExpectedMajorVersion` 硬编码为 `17`，混用会把已有数据目录判为不兼容 |
-| ffmpeg 用 `apt-get install` | 不随镜像塞 100~300 MB 副本；程序找不到随包副本时回落到 PATH 里的 `ffmpeg` |
+| 运行时裁掉 PostgreSQL 的 LLVM JIT、Perl 与 locales | `libllvm19`（约 123 MB）只被 `llvmjit.so` 使用，另有约 26 MB LLVM bitcode；`pg_dump`/`pg_restore`/`initdb`/`postgres` 均不依赖 Perl，`initdb --locale=C` 也不需要 locales。裁剪后 `PortablePostgresHost` 会在 `postgresql.conf` 写入 `jit = off` 并把它加进启动参数，否则高代价查询会因缺 `llvmjit.so` 报错 |
+| ffmpeg 用静态二进制（只拷 `/ffmpeg`） | apt 版依赖树实测约 600 MB；静态单文件约 145 MB，程序找不到随包副本时回落到 PATH 里的 `ffmpeg` |
+| `runtimes/` 只保留 `linux-x64` / `linux` / `unix` | Whisper.net 与 ONNX Runtime 默认带全平台原生库，其余平台约 256 MB 在 Linux 容器里用不到 |
 | `PortablePostgres__BinDirectory=/usr/lib/postgresql/17/bin` | 复用系统的 PG，走同一套「API 自己拉起数据库」逻辑 |
 | `PortablePostgres__RootDirectory=/app/App_Data` | 数据必须落在卷里；不设的话 Linux 上会落到 `~/.local/share`，**容器重建就丢库** |
 | `CMD ["--urls","http://0.0.0.0:5056"]` | **appsettings.json 里的 `Urls` 是 127.0.0.1，会盖掉 `ASPNETCORE_URLS`**，只有命令行 `--urls` 能覆盖 |
@@ -219,12 +220,11 @@ sudo bash deploy/linux/install.sh --source /tmp/console-linux-x64
 > `PortablePostgres__BinDirectory` 与 `PortablePostgres__RootDirectory`，或者
 > `PortablePostgres__Enabled=false` + `ConnectionStrings__KnowledgeBase` 改用外部库。
 
-> 想让浏览器界面正常用，就不要设 `MAF_SERVER_TOKEN`（前端拿不到令牌，只能由反代注入 `X-Api-Token`）。只要服务只监听回环、自用，这是合理选择；一旦走公网，就必须设令牌 + 反代注入。
+> 服务端形态建议始终设置 `MAF_SERVER_TOKEN`（至少 32 字符）：它既是 `/api` 的访问令牌，也是首次初始化管理员账号的访问密钥；初始化完成后网页登录使用账号密码，不再使用该密钥。不要把该密钥写进前端或提交到仓库；公网部署仍需反向代理提供 TLS。
 
 ### 6.1 对外暴露前必须配的三项
 
-`docker-compose.yml` 默认把端口绑在 `127.0.0.1`，因为容器里的 `/api` **默认不鉴权**（它原本只服务于 Electron 窗口）。
-要让局域网/公网访问，三件事缺一不可：
+`docker-compose.yml` 默认把端口绑在 `127.0.0.1`：`Hosting__Profile=Server` 下缺 `MAF_SERVER_TOKEN` 会直接拒绝启动；要让局域网/公网访问，三件事缺一不可：
 
 | 项 | 不配的后果 |
 | --- | --- |
@@ -238,15 +238,15 @@ sudo bash deploy/linux/install.sh --source /tmp/console-linux-x64
 
 | 项 | 说明 |
 | --- | --- |
-| 组件 | `electron-updater` + `desktop-electron/updater.js` |
+| 组件 | `desktop-tauri/src/updater.rs`（兼容 `latest.json` / `latest.yml`） |
 | 检查时机 | 启动后 20 秒检查一次，之后每 6 小时一次；也可在「帮助 → 检查更新」或「设置 → 桌面版更新」手动触发 |
-| 发现新版本 | 自动后台下载（`autoDownload=false` + 手动 `downloadUpdate`），下载完提示「重启并安装」 |
-| 安装顺序 | **先停 API（连带停便携库）→ 再 `quitAndInstall`**，否则 `postgres.exe` 会锁住安装目录 |
-| 更新源优先级 | `MAF_UPDATE_URL` 环境变量 → 用户数据目录 `update-feed.json` 的 `{ "url": ... }` → 安装包内 `app-update.yml` |
-| 发布 | `cd desktop-electron; npm run dist:publish`（`--publish always`），或手工把 `publish/releases` 里的 `latest.yml` + 安装包 + `.blockmap` 放到静态目录 |
-| 测试 | `cd desktop-electron; npm run test:updater`（8 个用例，验证「先停 API 再装」的顺序） |
+| 发现新版本 | 后台下载并校验 sha512，下载完提示「重启并安装」；设置页也可手动检查/下载 |
+| 安装顺序 | **先停 API（连带停便携库）→ 再静默运行安装器 `/S`**，否则 `postgres.exe` 会锁住安装目录 |
+| 更新源优先级 | `MAF_UPDATE_URL` 环境变量 → 用户数据目录 `update-feed.json` 的 `{ "url": ... }` → 内置 GitHub Releases 地址 |
+| 发布 | `scripts\Publish-Release.ps1 -Version <v>`，或手工把 `publish/releases` 里的 `latest.json` + 安装包放到静态目录 |
+| 测试 | `cargo check --manifest-path desktop-tauri/Cargo.toml` + 安装后验证「检查 → 下载 → 停后端 → 安装」 |
 
-**为什么不能用 `autoInstallOnAppQuit`**：本应用的 `before-quit` 会 `preventDefault()` 后走 `app.exit(0)`，那条路径根本不会执行安装器。所以只在用户确认后显式安装。
+**为什么安装前必须停 API**：安装器要覆盖 `resources\api`，而便携 `postgres.exe` 会锁住目录。`updater.rs` 固定按「停 API → 安装 → 退出」执行；安装器自身也在 `NSIS_HOOK_PREUNINSTALL` 里再停一次，覆盖手工升级路径。
 
 ## 8. 已验证 / 未验证（诚实清单）
 
@@ -260,12 +260,13 @@ sudo bash deploy/linux/install.sh --source /tmp/console-linux-x64
 - 全量单元测试 844 项通过（含新增 `PgProcessRunnerTests` / `PlatformRuntimeTests` 的目录解析用例 / `PortablePostgresRootTests`）
 - `linux-x64` 发布成功，产出 ELF 启动器 + 清理掉 12 项其它平台文件；缺 ffmpeg 只警告
 - Dockerfile 里的发布命令（`-p:UseAppHost=false`）与入口 `dotnet Zhijian.Api.dll --urls ...` 在 Windows 上等价跑通
-- `electron-builder.yml` 通过 schema 校验，`publish` 配置可解析
-- 更新逻辑 8 个用例全绿
+- `desktop-tauri/tauri.conf.json` 可被 `tauri build` 消费，`bundle.resources` 指向 `publish/desktop`
+- **Tauri NSIS 安装包本机构建成功**：`publish/releases/Zhijian-1.0.5-setup.exe` 163.5 MB；sidecar 无 `App_Data`，`latest.json` 已生成
+- 端口裁剪后的便携库实测可 `initdb`、`CREATE EXTENSION vector` / `pg_trgm`，并完成向量距离查询
 
 **未验证（不要当成已完成）**
 
 - **`docker build` / `docker compose up` 未在本机执行（本机没有 Docker）**—— Dockerfile / compose / `deploy/linux/*` 是按代码与文档写定的，需在真机首跑一次
 - **Linux 上的真实运行**：`deploy/linux/install.sh` 与 `scripts/Test-IntegratedStack.sh` 未在真实发行版上跑过；PGDG 源、`postgresql-17-pgvector` 包名以官方仓库为准
-- Electron 安装包重新构建（本机访问 GitHub 拉 `winCodeSign` 超时；上一阶段的 0.1.0 安装包是当时构建的）
+- **安装包的实际安装/卸载/升级未在本机执行**（仓库目录是低完整性，需先把安装器复制到普通目录再 `/S`）
 - 自动更新的端到端升级（需要两个版本的安装包 + 可达的更新源）

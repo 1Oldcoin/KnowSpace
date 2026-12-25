@@ -14,7 +14,7 @@ public static class SettingsEndpoints
             ApiResults.ExecuteAsync(async () =>
                 Results.Ok(await settings.GetAsync(cancellationToken))));
 
-        routes.MapPut("", (UpdateAppSettingsRequest request, SettingsService settings, CancellationToken cancellationToken) =>
+        routes.MapPost("", (UpdateAppSettingsRequest request, SettingsService settings, CancellationToken cancellationToken) =>
             ApiResults.ExecuteAsync(async () =>
             {
                 var command = new SaveSettingsCommand(

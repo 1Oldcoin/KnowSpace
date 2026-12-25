@@ -11,14 +11,14 @@
 
 | 面 | 谁在用 | 凭据 | 说明 |
 | --- | --- | --- | --- |
-| `/api` | 界面（浏览器 / 桌面窗口） | `X-Api-Token` | 桌面：一次性令牌，每次启动重生成、不落盘、不下发给渲染进程<br>服务端：长期令牌 `Server:ApiToken` / 环境变量 `MAF_SERVER_TOKEN`，或反向代理认证后注入 |
+| `/api` | 界面（浏览器 / 桌面窗口） | `X-Api-Token` 或网页登录会话 Cookie | 桌面：一次性令牌，每次启动重生成、不落盘、不下发给渲染进程，无需登录页<br>服务端：首次用长期令牌 `Server:ApiToken` / `MAF_SERVER_TOKEN` 初始化管理员账号（昵称/账号/密码），之后账号密码登录换取 HttpOnly 会话 Cookie（默认 12 小时），也支持 `X-Api-Token` 与反向代理注入 |
 | `/mcp` | 外部智能体 | 客户端密钥 `Authorization: Bearer maf_…` 或 `X-Api-Key: maf_…`<br>**或** OAuth 访问令牌 `Authorization: Bearer eyJ…` | 两条通道并存，共用同一个准入闸门 |
 | `/oauth/*`、`/.well-known/*` | OAuth 流程本身 | 各自的参数 + PKCE | 必须匿名可达：客户端在这之前还没有凭据 |
 | 静态资源 | 浏览器 | 无 | 首页与 `assets/*` 不需要凭据 |
 
 **为什么不是同一个令牌**：桌面令牌按设计不落盘，外部 Agent 拿不到；而如果为了对外把令牌固定下来，等于让本机上任何进程都能读走整个知识库。两件事必须分开。
 
-> ⚠️ **云端部署必读**：`/api` 默认只靠 Electron 宿主注入令牌。直接把容器端口映射到公网，`/api` 是**不鉴权**的——扫到端口就能读写全部资料、问答记录，甚至读改 LLM 密钥。处理方式见 `docs/CLOUD-DEPLOYMENT.md` §3.1。
+> ⚠️ **云端部署必读**：服务端形态（`Hosting:Profile=Server`）缺 `MAF_SERVER_TOKEN` / `Server:ApiToken` 会**拒绝启动**。配置后首次在浏览器用该密钥初始化管理员账号，随后使用账号密码登录界面；不要把未受保护的管理面直接映射到公网，处理方式见 `docs/CLOUD-DEPLOYMENT.md` §3.1。
 
 ---
 
@@ -156,11 +156,14 @@ curl.exe -s http://127.0.0.1:5056/api/agent-clients/catalog
 
 | 启动方式 | 令牌来源 | 怎么拿到 |
 | --- | --- | --- |
-| 桌面版（安装包 / `npm start`） | Electron 每次启动随机生成 32 字节，注入 `DESKTOP_API_TOKEN` | 应用运行期间读 `%LOCALAPPDATA%\MyFirstMafAgentData\runtime\token`（退出时自动删除） |
+| 桌面版（安装包 / `npm run dev`） | Tauri 壳每次启动随机生成 32 字节，经 `DESKTOP_API_TOKEN` 交给后端，由本地代理注入 | 应用运行期间读 `%LOCALAPPDATA%\MyFirstMafAgentData\runtime\token`（退出时自动删除） |
 | 自己 `dotnet run` | 环境变量 `DESKTOP_API_TOKEN`（或 `MAF_SERVER_TOKEN`） | 你启动时自己设的，自己知道 |
 | 裸机 / Docker 服务端 | 环境变量 `MAF_SERVER_TOKEN` | `deploy/linux/myfirstmafagent.env` 或 `.env` |
 
 三种都读不到时（`Hosting:Profile=Desktop` 且没设任何令牌），管理面**不鉴权**，也不需要这个头——这正是桌面调试态。
+
+服务端部署也可以在浏览器里首次用 `MAF_SERVER_TOKEN` / `Server:ApiToken` 初始化管理员账号（昵称/账号/密码），
+之后用账号密码登录换取 HttpOnly 会话 Cookie 使用界面（默认 12 小时，进程重启失效）；桌面客户端仍由本地代理注入一次性令牌，不出现登录页。
 
 桌面版的一行取法：
 
@@ -184,9 +187,8 @@ $token = $env:MAF_SERVER_TOKEN
 
 上一节那句 `POST /api/knowledge-bases` 只是接口事实，**日常不需要手敲**：界面侧栏工作区那一行的 **「+」** 就是"新建知识库"，**垃圾桶图标**是"删除当前知识库"（默认库置灰）。curl 只在写脚本或排查时用。
 
-> **无界面部署（Linux / Docker）不适用**：那种环境下没有可用的浏览器界面
-> （`services/api.ts` 里全是裸 `fetch`，没有任何注入 `X-Api-Token` 的代码），
-> 建库、建客户端、改白名单全部要走 `curl` 并带 `X-Api-Token`。见 §4.4 开头的一键脚本。
+> **服务端部署（Linux / Docker）**：浏览器打开页面后输入 `MAF_SERVER_TOKEN` / `Server:ApiToken`
+> 即可登录使用界面；脚本化操作仍可走 `curl` 并带 `X-Api-Token`，见 §4.4 开头的一键脚本。
 
 ### 4.3 客户端配置长什么样
 
@@ -206,7 +208,7 @@ $token = $env:MAF_SERVER_TOKEN
 - **可选参数也一样受校验**：`chat_search_history` / `list_chat_sessions` 不强制要知识库，但只要显式传了 `knowledgeBaseId`，网关就会拿它对照白名单——否则「可选」就成了绕过范围的后门（真实修过：`AgentCallGate` 曾经对 `UsesKnowledgeBase: false` 的工具直接放行）。
 - `get_document_content` 只带资料 ID，网关会回查资料属于哪个知识库再判定。
 - `list_knowledge_bases` 只返回范围内的库（连名字也不外泄）。
-- **知识库被删除后，客户端范围不会自动放宽**：白名单里那个 GUID 仍然存在，只是再也匹配不到任何知识库。所以「删掉库」不等于「回收授权」——受限客户端会退化成什么都访问不了，需要手工改它的白名单。这是刻意的：把空列表当作「不限」会让一次删除变成一次提权。删除知识库不会走 MCP，只有界面与 `DELETE /api/knowledge-bases/{id}` 两条路（都需要界面令牌），MCP 侧不提供建库/删库工具。
+- **知识库被删除后，客户端范围不会自动放宽**：白名单里那个 GUID 仍然存在，只是再也匹配不到任何知识库。所以「删掉库」不等于「回收授权」——受限客户端会退化成什么都访问不了，需要手工改它的白名单。这是刻意的：把空列表当作「不限」会让一次删除变成一次提权。删除知识库不会走 MCP，只有界面与 `POST /api/knowledge-bases/{id}` 两条路（都需要界面令牌），MCP 侧不提供建库/删库工具。
 
 ### 4.4 三条路具体怎么操作
 
@@ -215,8 +217,8 @@ $token = $env:MAF_SERVER_TOKEN
 限定可见知识库、轮换密钥、看调用统计与审计明细，`allowedKnowledgeBaseIds` 也在那里编辑。
 所以桌面用户不需要下面任何一条路。
 
-**Linux / Docker 没有可用界面**（`/api` 全部 401，前端没有令牌输入口），
-只能走路 A（curl + `X-Api-Token`）；路 B 需要能打开同意页；路 C 是应急手段。
+**Linux / Docker 服务端部署**：配置 `MAF_SERVER_TOKEN` / `Server:ApiToken` 后，首次在浏览器用该密钥初始化管理员账号，之后用账号密码登录使用完整界面；
+脚本化操作可走路 A（curl + `X-Api-Token`），路 B 需要能打开同意页（已登录的网页会话或反代注入令牌均可），路 C 是应急手段。
 
 #### 路 A 的前置：先把下面两个变量准备好
 
@@ -254,11 +256,11 @@ curl -s -X POST "$BASE/api/agent-clients" \
 
 | 日常操作 | 命令 |
 | --- | --- |
-| 改能力 / 库 / 工具 | `PUT /api/agent-clients/{id}`，未给出的字段保持原值 |
+| 改能力 / 库 / 工具 | `POST /api/agent-clients/{id}`，未给出的字段保持原值 |
 | 密钥丢了 | `POST /api/agent-clients/{id}/rotate` → 返回新 `key`，旧的立即失效 |
 | 看调用统计 | `GET /api/agent-clients/overview?windowHours=24` |
 | 看调用明细 | `GET /api/agent-clients/calls?clientId={id}&limit=50` |
-| 临时停用 | `PUT` 带 `{"enabled": false}`，不用删记录 |
+| 临时停用 | `POST` 带 `{"enabled": false}`，不用删记录 |
 
 Server 形态下 `files:*` / `files:write` **不要给**：`McpModule.cs` 只在 `!profile.IsServer` 时注册
 `LocalFileMcpTools`，这两个能力在云端根本没有对应工具，给了是空权限，但会让人误以为存在本机文件访问能力。
@@ -267,11 +269,11 @@ Server 形态下 `files:*` / `files:write` **不要给**：`McpModule.cs` 只在
 
 | 路 | 需要什么 | 适合 |
 | --- | --- | --- |
-| A `PUT /api/agent-clients/{id}` | 一个终端 + `X-Api-Token` | 任何情况；精确、可脚本化 |
+| A `POST /api/agent-clients/{id}` | 一个终端 + `X-Api-Token` | 任何情况；精确、可脚本化 |
 | B OAuth 同意页勾选 | 客户端支持 OAuth；能打开同意页 | 一次性授权，不用记 GUID |
 | C 宽松客户端自举 | 无 | 只想"先能连上"的临时验证 |
 
-#### 路 A：`PUT /api/agent-clients/{id}` —— 精确指定，脚本化
+#### 路 A：`POST /api/agent-clients/{id}` —— 精确指定，脚本化
 
 ```powershell
 # 1) 看现有客户端（列表里没有明文密钥，只有前缀）
@@ -290,11 +292,11 @@ $body = @{
     allowedTools            = @()
     requestsPerMinute       = 60
 } | ConvertTo-Json
-Invoke-RestMethod "$base/agent-clients/$($clients.clients[0].id)" -Method Put `
+Invoke-RestMethod "$base/agent-clients/$($clients.clients[0].id)" -Method Post `
     -Headers @{ 'X-Api-Token' = $token } -ContentType 'application/json' -Body $body
 ```
 
-`PUT` 的语义是"部分更新"：`name`、`description`、`capabilities`、`allowedTools`、`requestsPerMinute` 没写的字段保持原值（`null` = 不修改），
+`POST` 的语义是"部分更新"：`name`、`description`、`capabilities`、`allowedTools`、`requestsPerMinute` 没写的字段保持原值（`null` = 不修改），
 但 `allowedKnowledgeBaseIds` 只要传了就整体覆盖——传 `@()` 是"清空 = 不限制"，不是"不变"。想把受限改回不限制，必须显式传空数组。
 
 > **PowerShell 的坑**：`@($keep)` 序列化成 `["guid"]`（数组），而 `$keep` 直接赋值会序列化成 `"guid"`（字符串），后者接口会 400。
@@ -323,8 +325,8 @@ $created = Invoke-RestMethod "$base/agent-clients" -Method Post `
 ```
 
 勾选结果会直接写进该客户端的 `allowedKnowledgeBaseIds`，不需要任何 curl。
-前提是能打开同意页：Desktop Profile 下从本机浏览器打开即可；Server Profile 走 `ConsentAccessGuard`（回环来源，或带 `X-Api-Token` 的请求），
-公网直接访问会 403，详见 `docs/MCP-REMOTE-DESIGN.md` §3.2。
+前提是能打开同意页：Desktop Profile 下从本机浏览器打开即可；Server Profile 走 `ConsentAccessGuard`（回环来源、带 `X-Api-Token` 的请求，或已通过网页登录的会话 Cookie），
+公网匿名直接访问会 403，详见 `docs/MCP-REMOTE-DESIGN.md` §3.2。
 
 **注意**：同意页的勾选框默认是**全选**，顺手点「同意」会把新加的库一并授权。只想给一部分时，先取消全选再逐个勾。
 
@@ -387,9 +389,9 @@ curl.exe -s $mcp -H "Content-Type: application/json" -H "X-Api-Key: maf_xxx" `
 | GET | `/api/agent-clients/{id}` | 单个客户端 |
 | GET | `/api/agent-clients/calls?clientId=&limit=` | 调用审计（时间倒序） |
 | POST | `/api/agent-clients` | 新建，返回明文密钥**一次** |
-| PUT | `/api/agent-clients/{id}` | 改能力/白名单/额度/启停 |
+| POST | `/api/agent-clients/{id}` | 改能力/白名单/额度/启停 |
 | POST | `/api/agent-clients/{id}/rotate` | 轮换密钥（旧密钥立即失效） |
-| DELETE | `/api/agent-clients/{id}` | 删除（审计历史保留） |
+| POST | `/api/agent-clients/{id}/delete` | 删除（审计历史保留） |
 | GET | `/api/mcp/diagnostics` | 协议诊断（Legacy/Modern、版本、方法计数）+ 通道状态 |
 | GET | `/api/mcp/local-config` | 一键复制的 Cursor / Claude Desktop / curl 配置（含真实端口） |
 | GET | `/api/mcp/auth-events?limit=` | **认证事件**审计（与工具调用审计分开） |
@@ -485,7 +487,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Test-McpE2E.ps1
 
 401 响应会带 `WWW-Authenticate: Bearer realm=…, resource_metadata="…/.well-known/oauth-protected-resource"`，支持 OAuth 的客户端据此自动走授权流程。
 
-6. **同意页的访问闸门（当前版本）**：`/oauth/authorize` 只接受两类来源 —— 回环地址（本机浏览器），或携带有效 `X-Api-Token`（`Server:ApiToken` / `MAF_SERVER_TOKEN`）的请求。浏览器本身加不了请求头，所以公网部署要由反向代理在完成自己的认证后注入该头；不注入就只能从服务器本机完成授权，或改用 `maf_` 密钥。账号登录 + MFA 见 [`MCP-REMOTE-DESIGN.md`](MCP-REMOTE-DESIGN.md) §3.2（Phase 1）。
+6. **同意页的访问闸门（当前版本）**：`/oauth/authorize` 接受回环地址（本机浏览器）、携带有效 `X-Api-Token`（`Server:ApiToken` / `MAF_SERVER_TOKEN`）的请求，或已通过网页账号密码登录换取的 HttpOnly 会话 Cookie。浏览器本身加不了请求头，所以公网部署可由反向代理在完成自己的认证后注入该头，或先在网页完成管理员初始化并用账号密码登录。多用户账号登录 + MFA 见 [`MCP-REMOTE-DESIGN.md`](MCP-REMOTE-DESIGN.md) §3.2（Phase 1）。
 
 ---
 

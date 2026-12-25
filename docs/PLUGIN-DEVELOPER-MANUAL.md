@@ -66,7 +66,7 @@
 - 应用能启动（`dotnet run` 或安装版），能打开 **插件** 页面
 - 本机 API 默认在 `http://127.0.0.1:5056`
 
-> **关于鉴权**：桌面壳（Electron）启动时会注入一次性令牌 `DESKTOP_API_TOKEN`，前端用 `X-Api-Token` 头访问 `/api`。
+> **关于鉴权**：桌面壳（Tauri）启动时会注入一次性令牌 `DESKTOP_API_TOKEN`，前端经本地反向代理访问 `/api`，令牌由 Rust 侧注入。
 > 你自己在终端里用 `curl` 调试时，若遇到 401，就是走到了带令牌的实例——从应用里操作界面，或先停掉桌面壳用 `dotnet run` 起一个开发实例（无令牌时该层自动禁用）。
 
 ### 1.2 建项目
@@ -601,7 +601,7 @@ Log($"configured workspace={_workspace}");   // 写 stderr + 推给核心日志�
 - **不要随手声明 `network`**：不需要联网的工具声明它，只会让用户多一步操作，还会让人怀疑你的插件。
 
 ```powershell
-Invoke-RestMethod -Method Put -ContentType 'application/json' `
+Invoke-RestMethod -Method Post -ContentType 'application/json' `
   -Body '{"permissions":["network"]}' `
   -Uri 'http://127.0.0.1:5056/api/plugins/com.example.my/permissions'
 ```
@@ -759,7 +759,7 @@ $body = @{
   note        = '我的发布密钥'
 } | ConvertTo-Json
 
-Invoke-RestMethod -Method Put -ContentType 'application/json' -Body $body `
+Invoke-RestMethod -Method Post -ContentType 'application/json' -Body $body `
   http://127.0.0.1:5056/api/plugins/trusted-keys/my-key
 ```
 
@@ -859,7 +859,7 @@ Invoke-RestMethod -Method Post -ContentType 'application/json' `
   -Body '{"enabled":false}' "$b/api/plugins/com.example.my/enabled"
 Invoke-RestMethod -Method Post "$b/api/plugins/com.example.my/restart"
 Invoke-RestMethod -Method Post "$b/api/plugins/com.example.my/rollback"
-Invoke-RestMethod -Method Delete "$b/api/plugins/com.example.my"
+Invoke-RestMethod -Method Post "$b/api/plugins/com.example.my/delete"
 Invoke-RestMethod "$b/api/plugins/com.example.my/audit?limit=20"
 ```
 
@@ -1218,16 +1218,16 @@ rl.on('line', (line) => {
 | POST | `/api/plugins/{id}/drain` | 软下线：`{drained, inFlight}` |
 | POST | `/api/plugins/{id}/restart` | 手动重启 |
 | POST | `/api/plugins/{id}/rollback` | 回滚到上一版本 |
-| DELETE | `/api/plugins/{id}` | 卸载 |
+| POST | `/api/plugins/{id}/delete` | 卸载 |
 | POST | `/api/plugins/{id}/enabled` | `{enabled}` |
-| PUT | `/api/plugins/{id}/config` | `{config}`（必须带字段；清空传 `null`） |
-| PUT | `/api/plugins/{id}/permissions` | `{permissions}` 完整集合 |
-| PUT | `/api/plugins/{id}/scope` | `{allowedKnowledgeBaseIds, maxDocuments}`，空数组=不限 |
+| POST | `/api/plugins/{id}/config` | `{config}`（必须带字段；清空传 `null`） |
+| POST | `/api/plugins/{id}/permissions` | `{permissions}` 完整集合 |
+| POST | `/api/plugins/{id}/scope` | `{allowedKnowledgeBaseIds, maxDocuments}`，空数组=不限 |
 | POST | `/api/plugins/install` | multipart 上传 ZIP（取第一个文件字段） |
 | POST | `/api/plugins/rescan` | 重新扫描目录 |
 | GET | `/api/plugins/concurrency` | 并发与排队占用 |
 | GET | `/api/plugins/{id}/audit?limit=` | 插件审计 |
-| GET/PUT/DELETE | `/api/plugins/trusted-keys[/{keyId}]` | 受信任公钥 |
+| GET/POST | `/api/plugins/trusted-keys[/{keyId}]`（删除用 `POST .../{keyId}/delete`） | 受信任公钥 |
 | GET | `/api/agent/tools` | 确认 `plugin__*` 工具已桥接 |
 
 ### 10.2 配置项（`appsettings.json` 的 `Plugins` 段）

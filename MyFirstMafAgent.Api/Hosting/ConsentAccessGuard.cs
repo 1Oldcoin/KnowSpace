@@ -35,17 +35,20 @@ public static class ConsentAccessGuard
             return "服务端未配置管理令牌，授权页只能从本机访问。请设置 MAF_SERVER_TOKEN（openssl rand -hex 32）。";
         }
 
-        var provided = context.Request.Headers[DesktopSecurityOptions.TokenHeaderName].ToString();
-        if (!string.IsNullOrEmpty(provided)
-            && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
-                System.Text.Encoding.UTF8.GetBytes(provided),
-                System.Text.Encoding.UTF8.GetBytes(options.Token ?? string.Empty)))
+        if (LocalApiTokenValidator.HasValidHeaderToken(options, context.Request.Headers[DesktopSecurityOptions.TokenHeaderName]))
+            return null;
+
+        // 已用账号密码登录的浏览器只有 HttpOnly 会话 Cookie，没有请求头；
+        // 管理员账号必须先用同一份管理令牌（访问密钥）初始化，这里与请求头等价接受。
+        var sessions = context.RequestServices.GetService<WebSessionStore>();
+        if (options.WebLoginEnabled
+            && sessions?.TryValidate(context.Request.Cookies[WebSessionStore.CookieName], out _) == true)
         {
             return null;
         }
 
         return $"来源 {context.Connection.RemoteIpAddress} 既不是本机，也没有携带有效的 " +
-               $"{DesktopSecurityOptions.TokenHeaderName}。";
+               $"{DesktopSecurityOptions.TokenHeaderName} 或网页登录会话。";
     }
 
     private static bool IsLoopback(IPAddress? address) =>

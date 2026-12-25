@@ -301,7 +301,7 @@ export interface KnowledgeBaseDeletionResult {
 export async function deleteKnowledgeBase(knowledgeBaseId: string): Promise<KnowledgeBaseDeletionResult> {
   return await request<KnowledgeBaseDeletionResult>(
     `/api/knowledge-bases/${encodeURIComponent(knowledgeBaseId)}`,
-    { method: 'DELETE' },
+    { method: 'POST' },
   )
 }
 
@@ -326,7 +326,7 @@ export async function renameKnowledgeChatSession(knowledgeBaseId: string, sessio
   await requestVoid(
     `/api/knowledge-bases/${encodeURIComponent(knowledgeBaseId)}/sessions/${encodeURIComponent(sessionId)}`,
     {
-      method: 'PUT',
+      method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ title }),
     },
@@ -335,8 +335,8 @@ export async function renameKnowledgeChatSession(knowledgeBaseId: string, sessio
 
 export async function deleteKnowledgeChatSession(knowledgeBaseId: string, sessionId: string): Promise<void> {
   await requestVoid(
-    `/api/knowledge-bases/${encodeURIComponent(knowledgeBaseId)}/sessions/${encodeURIComponent(sessionId)}`,
-    { method: 'DELETE' },
+    `/api/knowledge-bases/${encodeURIComponent(knowledgeBaseId)}/sessions/${encodeURIComponent(sessionId)}/delete`,
+    { method: 'POST' },
   )
 }
 
@@ -574,7 +574,7 @@ export async function uploadDocument(
     for (let attempt = 0; attempt < 3 && !chunkAccepted; attempt++) {
       try {
         const response = await sendRequest(`/api/uploads/${encodeURIComponent(session.id)}/chunks?offset=${offset}`, {
-          method: 'PUT',
+          method: 'POST',
           headers: { 'Content-Type': 'application/octet-stream' },
           body: file.slice(offset, end),
           // 单个分片可能很大；分片上传不应被默认 60 秒超时打断。
@@ -644,7 +644,7 @@ export async function retryDocument(documentId: string): Promise<DocumentResult>
 }
 
 export async function deleteDocument(documentId: string): Promise<void> {
-  await requestVoid(`/api/documents/${encodeURIComponent(documentId)}`, { method: 'DELETE' })
+  await requestVoid(`/api/documents/${encodeURIComponent(documentId)}`, { method: 'POST' })
 }
 
 export async function downloadDocument(documentId: string): Promise<Blob> {
@@ -709,7 +709,7 @@ export async function updateTopic(knowledgeBaseId: string, topicId: string, name
   return await request<Topic>(
     `/api/knowledge-bases/${encodeURIComponent(knowledgeBaseId)}/topics/${encodeURIComponent(topicId)}`,
     {
-      method: 'PUT',
+      method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, color }),
     },
@@ -718,14 +718,14 @@ export async function updateTopic(knowledgeBaseId: string, topicId: string, name
 
 export async function deleteTopic(knowledgeBaseId: string, topicId: string): Promise<void> {
   await requestVoid(
-    `/api/knowledge-bases/${encodeURIComponent(knowledgeBaseId)}/topics/${encodeURIComponent(topicId)}`,
-    { method: 'DELETE' },
+    `/api/knowledge-bases/${encodeURIComponent(knowledgeBaseId)}/topics/${encodeURIComponent(topicId)}/delete`,
+    { method: 'POST' },
   )
 }
 
 export async function assignDocumentTopic(documentId: string, topicId: string | null): Promise<void> {
   await requestVoid(`/api/documents/${encodeURIComponent(documentId)}/topic`, {
-    method: 'PUT',
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ topicId }),
   })
@@ -893,7 +893,7 @@ export async function updateNote(knowledgeBaseId: string, noteId: string, input:
   return await request<NoteRecord>(
     `/api/knowledge-bases/${encodeURIComponent(knowledgeBaseId)}/notes/${encodeURIComponent(noteId)}`,
     {
-      method: 'PUT',
+      method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
     },
@@ -913,8 +913,8 @@ export async function setNotePinned(knowledgeBaseId: string, noteId: string, pin
 
 export async function deleteNote(knowledgeBaseId: string, noteId: string): Promise<void> {
   await requestVoid(
-    `/api/knowledge-bases/${encodeURIComponent(knowledgeBaseId)}/notes/${encodeURIComponent(noteId)}`,
-    { method: 'DELETE' },
+    `/api/knowledge-bases/${encodeURIComponent(knowledgeBaseId)}/notes/${encodeURIComponent(noteId)}/delete`,
+    { method: 'POST' },
   )
 }
 

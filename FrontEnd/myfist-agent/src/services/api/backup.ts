@@ -61,5 +61,5 @@ export async function stageBackupRestore(file: File): Promise<{ staged: boolean;
 
 /** 取消待应用的恢复包。 */
 export async function cancelPendingRestore(): Promise<void> {
-  await requestVoid('/api/backup/restore', { method: 'DELETE' })
+  await requestVoid('/api/backup/restore/cancel', { method: 'POST' })
 }

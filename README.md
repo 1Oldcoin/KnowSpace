@@ -6,10 +6,10 @@
 
 [中文](README.md) · [English](README.en.md)
 
-[![Release](https://img.shields.io/badge/release-1.0.5-2ea44f)](https://github.com/1Oldcoin/KnowSpace/releases/tag/v1.0.5)
+[![Release](https://img.shields.io/badge/release-1.0.6-2ea44f)](https://github.com/1Oldcoin/KnowSpace/releases/tag/v1.0.6)
 [![.NET](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![Vue](https://img.shields.io/badge/Vue-3.5-42b883?logo=vuedotjs&logoColor=white)](https://vuejs.org/)
-[![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
+[![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)](https://tauri.app/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17%20%2B%20pgvector-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-lightgrey)]()
 
@@ -79,7 +79,7 @@ graph LR
 ```mermaid
 graph TD
     A["Vue 3 + TypeScript + Vite<br/>上传 / 资料 / 笔记 / 问答 / 伴侣 UI"]
-    B["Electron 主进程<br/>窗口 · 专属端口 · 一次性令牌 · sidecar 生命周期"]
+    B["Tauri 主进程<br/>窗口 · 专属端口 · 一次性令牌 · sidecar 生命周期"]
     C["ASP.NET Core (.NET 10)<br/>API · 校验 · MAF Agent · RAG 编排"]
     D["后台任务<br/>解析 → 分块 → Embedding · FFmpeg + Whisper 转写"]
     E["本地文件系统<br/>原始资料 / 上传件"]
@@ -97,7 +97,7 @@ graph TD
 **关键设计取舍**
 
 - **后端是一体的**：API + 零部件 + Embedding 模型打成一个可分发单元（Windows 上含便携 PostgreSQL 与 ffmpeg；Linux 上这两个由系统包提供，见「方式三」）。装完即用，不需要用户自己装数据库。
-- **Electron 只是壳**：只负责窗口、端口分配、令牌注入与子进程生命周期，不含业务逻辑。同一份后端可以跑成桌面版、控制台版或容器。后端丢失（崩溃 / 被安全软件结束）后会自动重连并把窗口接回新地址，不需要重启整个应用。
+- **Tauri 只是壳**：只负责窗口、端口分配、令牌注入与子进程生命周期，不含业务逻辑。同一份后端可以跑成桌面版、控制台版或容器。后端丢失（崩溃 / 被安全软件结束）后会自动重连；前端永远指向壳内的本地反向代理，后端换端口也不需要重新加载页面。
 - **单一组合根**：桌面宿主与控制台宿主共用同一套启动流程与 HTTP 管线。
 - **启动快路径**：数据库结构未变时跳过 DDL 与目录查询，后端在一两秒内就绪。
 
@@ -119,7 +119,7 @@ graph TD
 | `Zhijian-linux-x64-x.y.z.tar.gz` | Linux 完整版（自包含 API + 前端界面 + `deploy/linux`，目标机不需要装 .NET；PostgreSQL 由 `install.sh` 装） |
 | `Zhijian-linux-x64-x.y.z-minimal.tar.gz` | Linux 精简版（只有 API，不带前端界面，适合纯接口 / 反代部署） |
 
-`latest.yml` 与 `.blockmap` 只服务于 Electron 自动更新，手工部署不用管。
+`latest.json`（或旧版 `latest.yml`）与 `.blockmap` 只服务于桌面自动更新，手工部署不用管。
 
 ### 方式二：Docker（Linux 服务器，一体包）
 
@@ -133,10 +133,7 @@ docker compose up -d --build   # 一个容器：API + 前端 + PostgreSQL 17 + p
 
 首启动要 `initdb` + 全量建表，约 30~90 秒（`docker compose logs -f app` 能看到进度）。
 
-> **容器版的定位是 MCP 服务端 + API 管理。** `/api` 由 `X-Api-Token` 保护，令牌由桌面壳注入；
-> 在容器里用 curl 建密钥、调工具见 [`docs/MCP-ACCESS.md`](docs/MCP-ACCESS.md) §4.4。
-> 需要在浏览器里使用完整界面时，可由反向代理完成认证后注入 `X-Api-Token`
-> （[`docs/CLOUD-DEPLOYMENT.md`](docs/CLOUD-DEPLOYMENT.md) §3.1 A）。
+> **浏览器界面**：容器版配置 `MAF_SERVER_TOKEN` 后，打开页面首次会用该密钥初始化管理员账号（注册昵称、账号、密码），初始化完成后使用账号密码登录完整界面，密钥不再用于网页直接登录（桌面客户端由本地代理注入一次性令牌，无需填写）。也仍可用 curl 建密钥、调工具（[`docs/MCP-ACCESS.md`](docs/MCP-ACCESS.md) §4.4）或由反向代理注入 `X-Api-Token`（[`docs/CLOUD-DEPLOYMENT.md`](docs/CLOUD-DEPLOYMENT.md) §3.1）。
 
 `LLM_API_KEY` **必须填**（DeepSeek 或任何 OpenAI 兼容端点）。留空时上传、切块、向量化都正常，只有问答与摘要会在调用时报 401 —— 启动日志里也会有一条 warning 直接点名缺哪个配置项。
 
@@ -191,10 +188,9 @@ sudo bash /tmp/Zhijian-linux-x64/deploy/linux/install.sh --source /tmp/Zhijian-l
 </details>
 
 > **Linux 两份产物只差前端静态文件**：完整版把前端放在 `wwwroot/`，由 API 自己托管；
-> 精简版只保留接口与后台能力。Electron 壳只服务 Windows 安装包。
+> 精简版只保留接口与后台能力。Tauri 壳只服务 Windows 安装包。
 >
-> 裸机部署可通过反向代理完成认证后注入 `X-Api-Token` 使用界面（`docs/CLOUD-DEPLOYMENT.md` §3.1），
-> 或用 curl 管理（`docs/MCP-ACCESS.md` §4.4）。
+> 裸机部署配置 `MAF_SERVER_TOKEN` 后可在浏览器首次用密钥初始化管理员账号，再以账号密码登录使用界面；也可通过反向代理注入 `X-Api-Token`（`docs/CLOUD-DEPLOYMENT.md` §3.1）或用 curl 管理（`docs/MCP-ACCESS.md` §4.4）。
 
 Linux 上的数据库运行时由 `install.sh` 安装：
 
@@ -237,10 +233,10 @@ cd FrontEnd/myfist-agent && npm run build
 桌面壳：
 
 ```bash
-cd desktop-electron
+cd desktop-tauri
 npm install
-npm start          # 开发运行
-npm run dist:full  # 打包 NSIS 安装包
+npm run dev        # 开发运行（Tauri + Vite）
+# 打包 NSIS 安装包：在仓库根运行 scripts\Build-TauriInstaller.ps1
 ```
 
 **原生工具**：`MyFirstMafAgent.Api/ExternalTools/` 下的 ffmpeg / Embedding 模型 / 便携 PostgreSQL **随仓库分发**，克隆下来即可用：
@@ -264,7 +260,7 @@ powershell -ExecutionPolicy Bypass -File scripts\Download-ExternalTools.ps1 -Tar
 
 两支原生工具分别负责两类能力：
 
-- **ffmpeg** 负责视频 / 音频解析（Linux 上由 apt 提供）。
+- **ffmpeg** 负责视频 / 音频解析（容器镜像内置静态 ffmpeg；裸机 Linux 由 apt 提供）。
 - **便携 PostgreSQL** 是默认数据库，也可以用 `PortablePostgres__BinDirectory` 指向系统安装的 `bin`，或置 `PortablePostgres__Enabled=false` 改用外部连接串。
 
 运行时数据（`App_Data/pgdata`、`App_Data/uploads`）不在版本库中。首次启动会自动 `initdb` + 建表，clone 后直接 `dotnet run` 就是一个干净可用的库。
@@ -338,12 +334,12 @@ Excel 直接打开不会乱码。
 
 ## 桌面版自动更新
 
-安装包内 `resources/app-update.yml` 指向本仓库的 GitHub Releases（`electron-builder.yml` 的 `publish: provider: github`）。发新版的完整流程：
+安装包读取本仓库 GitHub Releases 的 `latest.json`（壳同时兼容旧版 `latest.yml`）。发新版的完整流程：
 
 ```powershell
-# 1. 改 desktop-electron\package.json 的 version（例如 1.0.5）
+# 1. 改 desktop-tauri\tauri.conf.json 的 version（例如 1.0.5）
 # 2. 打包（默认在 %TEMP% 构建再拷回 publish\releases，见脚本注释）
-powershell -ExecutionPolicy Bypass -File scripts\Build-ElectronInstaller.ps1
+powershell -ExecutionPolicy Bypass -File scripts\Build-TauriInstaller.ps1
 # 3. 建 GitHub Release 并上传 latest.yml + 安装包 + blockmap
 powershell -ExecutionPolicy Bypass -File scripts\Publish-Release.ps1 -Version 1.0.5
 ```
@@ -369,7 +365,7 @@ powershell -ExecutionPolicy Bypass -File scripts\Publish-Release.ps1 -Version 1.
 | [`docs/JOBS.md`](docs/JOBS.md) | 任务中心：并发、配额、租约、重试与事件流 |
 | [`docs/PLUGIN-DEVELOPER-MANUAL.md`](docs/PLUGIN-DEVELOPER-MANUAL.md) | 插件开发说明书：15 分钟上手、manifest 字段、能力、打包发布 |
 | [`docs/PLUGIN-LIFECYCLE.md`](docs/PLUGIN-LIFECYCLE.md) | 插件生命周期与安全口径（核心侧如何校验、隔离、审计） |
-| [`desktop-electron/README.md`](desktop-electron/README.md) | 桌面壳：启动/退出时序、启动画面定制、自动更新 |
+| [`desktop-tauri/README.md`](desktop-tauri/README.md) | 桌面壳：启动/退出时序、本地代理、自动更新与数据路径 |
 
 ## 仓库结构
 
@@ -386,7 +382,7 @@ MyFirstMafAgent.Api/          ASP.NET Core 后端（组合根 ApiHost + Hosting/
 MyFirstMafAgent.Api.Tests/    xUnit 测试
 MyFirstMafAgent.Plugins.Sdk/  插件 SDK（第三方插件引用）
 FrontEnd/myfist-agent/        Vue 3 + TS + Vite 前端
-desktop-electron/             Electron 主进程与打包配置
+desktop-tauri/                Tauri 2 壳（Rust）与 NSIS 打包配置
 scripts/                      构建、发布与验证脚本
 samples/                      示例插件
 docs/                         文档
@@ -396,7 +392,7 @@ docs/                         文档
 
 | 面 | 使用者 | 凭据 | 说明 |
 | --- | --- | --- | --- |
-| `/api` | 界面 | `X-Api-Token` | 桌面：每次启动重新生成、不落盘；服务端：长期令牌或反向代理注入 |
+| `/api` | 界面 | `X-Api-Token` 或网页登录会话 Cookie | 桌面：一次性令牌由本地代理注入、不落盘；服务端：首次用长期密钥初始化管理员账号（昵称/账号/密码），之后账号密码登录换取 HttpOnly Cookie，也支持反向代理注入 `X-Api-Token` |
 | `/mcp` | 外部 Agent | `X-Api-Key` / `Bearer` | 长期密钥，只存 SHA-256 哈希 + 前缀，明文仅创建时出现一次 |
 | 静态资源 | 浏览器 | 无 | 首页与 `assets/*` |
 

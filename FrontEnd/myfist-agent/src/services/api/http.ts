@@ -3,9 +3,13 @@
 // 其余业务模块一律通过本文件发请求，不要再各自调用 fetch；
 // 新增横切行为（令牌、重试、401）改这里就够了。
 
+import { markSessionRequiresLogin } from '../authState'
+
 // 默认同源：发布后前端由内嵌 Kestrel 直接托管；Vite 开发服务器通过 vite.config.ts 的 /api 代理转发。
+// 桌面 Tauri 壳会把基地址指向 Rust 本地反向代理（令牌由代理注入，渲染进程不可见）。
 // 如需连接其他主机，可设置 VITE_API_BASE_URL（例如 http://192.168.1.10:5056）。
-const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')
+const desktopApiBase = (globalThis as { __ZHIJIAN_API_BASE__?: string }).__ZHIJIAN_API_BASE__ ?? ''
+const apiBaseUrl = (desktopApiBase || import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')
 /** 给需要自己拼 URL 的组件（视频播放等）用，避免各自重复读一次环境变量。 */
 export { apiBaseUrl }
 
@@ -58,7 +62,11 @@ export async function sendRequest(path: string, options: ApiRequestOptions = {})
   }
 
   try {
-    return await fetch(path.startsWith('http') ? path : `${apiBaseUrl}${path}`, { ...init, signal: controller.signal })
+    const response = await fetch(path.startsWith('http') ? path : `${apiBaseUrl}${path}`, { ...init, signal: controller.signal })
+    // 网页登录会话过期或未登录：交回 AuthGate 重新查询状态并展示登录页。
+    // /api/auth/* 自身的 401（如账号密码错误）不触发，避免登录页被重置。
+    if (response.status === 401 && !path.startsWith('/api/auth/')) markSessionRequiresLogin()
+    return response
   } catch (error) {
     // AbortSignal.timeout 的 reason 与外部取消要能区分：前者是超时，后者是用户主动停止。
     if (controller.signal.aborted && controller.signal.reason instanceof Error) throw controller.signal.reason

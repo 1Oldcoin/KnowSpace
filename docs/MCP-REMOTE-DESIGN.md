@@ -13,7 +13,7 @@
 
 **不拆新项目、不做插件。** 同一份代码库产出两种宿主形态：
 
-- **Desktop Profile**：Electron 打包，本机随机端口 + 一次性令牌，行为与今天一致。
+- **Desktop Profile**：Tauri 2 桌面壳，本机随机端口 + 一次性令牌，行为与今天一致。
 - **Server Profile**：Linux / Windows 服务 / Docker，公网反代后暴露 `/mcp`，Owner 账号 + OAuth 2.1 / PAT。
 
 再补一个第一方的本地桥接 CLI `zhijian-mcp`（stdio ↔ HTTPS），覆盖只支持 stdio 的客户端。
@@ -107,12 +107,12 @@ flowchart LR
 
 ### 3.1 宿主形态 + 启动守卫
 
-新增 `Hosting:Profile = Desktop | Server`。Electron 启动时显式传 `Desktop`；Docker / systemd / Windows 服务默认 `Server`。
+新增 `Hosting:Profile = Desktop | Server`。Tauri 壳启动时显式传 `Desktop`；Docker / systemd / Windows 服务默认 `Server`。
 **两种形态的差异在启动期一次性决定**，不做运行时开关切换。
 
 | 项 | Desktop | Server |
 | --- | --- | --- |
-| `/api` 鉴权 | Electron 注入的一次性令牌（现状） | Owner 会话 + TOTP；无 Owner 时只开放 `/setup` |
+| `/api` 鉴权 | Tauri 壳代理注入的一次性令牌（现状） | Owner 会话 + TOTP；无 Owner 时只开放 `/setup` |
 | `local_*` 文件工具 | 按 `Agent:FileRoots` 注册 | **不注册** |
 | `Mcp:Servers` 进程内 stdio 客户端 | 允许 | 禁用 |
 | `/api/desktop/*` | 映射 | 不映射 |
@@ -758,7 +758,7 @@ Phase 0 与 Phase 1 互不依赖，可并行合入。启动守卫（原属 Phase
 | `/mcp` 校验 `Host` / `Origin` | 反代后若 Host 与 Issuer/PublicBaseUrl 不一致 → 403 | 配 `Mcp:AllowedHosts`；浏览器工具配 `Mcp:AllowedOrigins` |
 | Server Profile 不注册 `local_*` 工具 | 云端不再暴露服务器文件系统 | 如需文件能力，走 Desktop 或后续独立设计 |
 | `chat:*` 受限客户端收窄到 knowledge 来源 | 配了知识库白名单的客户端读不到分身/伴侣对话 | 需要时放宽该客户端的白名单（改为不限制） |
-| 同意页要求回环或 `X-Api-Token` | 公网浏览器直接打开会 403 | 反代注入令牌，或改用 `maf_` 密钥 |
+| 同意页要求回环、`X-Api-Token` 或已登录网页会话 | 公网浏览器匿名直接打开会 403 | 登录页输入管理密钥、反代注入令牌，或改用 `maf_` 密钥 |
 | `System.Security.Cryptography.Pkcs` 钉到 10.0.14 | 修掉 GHSA-2fmv-rv2c-59x7 / GHSA-846f-f764-76mx | 无需动作 |
 
 ### 17.2 新增文件

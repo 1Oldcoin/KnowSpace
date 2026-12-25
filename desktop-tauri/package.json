@@ -1,0 +1,15 @@
+{
+  "name": "zhijian-desktop-tauri",
+  "version": "1.0.6",
+  "private": true,
+  "description": "Tauri CLI 包装（Rust 壳本体见 Cargo.toml）",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "build:no-bundle": "tauri build --no-bundle",
+    "check": "cargo check"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.9.0"
+  }
+}

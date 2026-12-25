@@ -3,7 +3,7 @@
 > 这份文件**只列还没做的**。已完成的能力见 `ARCHITECTURE.md` §9 与 `PROJECT_DOCUMENTATION.md`。
 > 重构前的历史清单已于 2026-11 清理（内容要么已落进本文，要么已过时）。
 >
-> 最后一次按当前架构重写：2026-10-24。当前形态 = Electron sidecar + ASP.NET Core API
+> 最后一次按当前架构重写：2026-12-11。当前形态 = Tauri 2 桌面壳 + ASP.NET Core API sidecar
 > + 随包便携 PostgreSQL 17.9 / pgvector 0.8.7（API 自管生命周期）+ 插件子进程（JSON-RPC over stdio）。
 
 ---
@@ -194,7 +194,7 @@
 - **现状**：六个里程碑全部落地（M0–M6）：
   1. `todos` 全局表 + 领域不变量 + CRUD + 待办页；
   2. 到点提醒调度器（`TimeProvider` 等到下次提醒 + 数据库 CAS 推进 + 睡眠连续追赶 + `next-wake`），**不轮询**；
-  3. Electron 壳：托盘常驻、`--background`、`setAppUserModelId`、右下角通知（三级降级）；
+  3. 桌面壳：托盘常驻、`--background`、通知（Tauri notification）；
   4. Windows 任务计划唯一一条 `Zhijian-TodoNext`（XML 定义 + 卸载清理 + 策略禁用时降级）；
   5. AI 自然语言建待办（课程表 → 多条循环待办，默认提前 10 分钟）+ 草稿预览 + 批量幂等落库；
   6. MCP `todo_*` 工具（`todo:read` / `todo:write` 独立能力）+ 导出（Markdown / CSV）。
@@ -297,14 +297,14 @@
 | --- | --- |
 | **`App_Data` 已移出版本库（2026-10-28）** | `pgdata`（1554 个文件）+ `uploads`（55 个文件）共约 75 MB 不再跟踪，`.gitignore` 用 `**/App_Data/pgdata/`、`**/App_Data/uploads/` 挡住。理由：跑一次开发环境就产生上百个二进制变更，每次 PR 的 diff 里都混着无法 review 的差异；`pgdata` 又与 PostgreSQL 大版本绑死（PG18 打不开 PG17 的数据目录）。首次启动自动 `initdb` + 全量建表，不需要靠提交数据库来做到"开箱即用"。**历史里的 blob 仍在** —— 真要压缩体积需要 `git filter-repo` 重写历史，代价是所有 tag 失效、所有人重新 clone，目前不值得 |
 | **审计/行为表没有保留期（已决定暂不做，2026-10-27）** | `agent_client_calls`、`oauth_auth_events`、`avatar_feed_entries` 三张表**只进不出**——代码里只有写入与查询端点，没有任何删除/清理逻辑。单机桌面版无害（每天几百行，十年也就百万级）；**云端多租户是唯一可能堆到亿级的地方**。将来要做时照抄 `JobScheduler` 里 `jobs` 的 purge 套路即可：加配置 `Server:AuditRetentionDays`（默认 90，`0` = 永不清理）+ 一个日级后台任务分批 `DELETE ... WHERE occurred_at < cutoff LIMIT n`。**触发线（可测，不用猜）**：任一张表 > 1000 万行，或 `pg_relation_size` > 10 GB；到那时同批一起做按月声明式分区，把清理从 `DELETE` 换成 `DROP PARTITION`（避免上亿死元组压死 autovacuum）。取舍与量级估算见 `ARCHITECTURE.md` §5.3 |
-| `publish/` 目录 | `console` / `desktop` / `releases` 都是构建产物，可随时删除重建（安装包约 310 MB） |
+| `publish/` 目录 | `console` / `desktop` / `releases` 都是构建产物，可随时删除重建（Tauri 安装包约 164 MB） |
 | 根目录临时文件 | `probe-out.txt`、`probe-out2.txt`、`rowdump.txt`、`api.ts` 是早期排查残留，确认无用可删 |
 | `App_Data/probeB` | 旧探针数据库目录，确认无用可删 |
 | 在 Desktop 路径跑测试会崩 | `dotnet test` 的 testhost 在受保护目录下崩，必须加 `-p:OutputPath=C:\Temp\maftests\`（已记入仓库记忆） |
-| **`DELETE /api/knowledge-bases/{id}` ✅ 已完成（2026-10-29）** | 侧栏知识库右侧的删除按钮 + `KnowledgeBaseDeletionService`：一个事务里清掉资料、切片、向量、笔记、专题关联、问答历史与各索引关联，再删磁盘原文目录。默认知识库拒删（未指定知识库的上传与检索都以它为兜底，返回 409）。删库**不会**自动放宽已授权客户端的 `allowedKnowledgeBaseIds`——空列表等于“不限”，让删除变成提权；该客户端退化为访问不到任何库，需手工改白名单 | |
-| 安装包版本 | 当前 **1.0.5**：笔记正文支持 Markdown 富文本（工具栏 + 预览，含标题 / 列表 / 表格 / 代码块，渲染前整体转义、链接只放行 http(s)/mailto），修复笔记删除恒定 404，新增整机备份/恢复（`pg_dump` + 上传目录打包，重启后落到空实例）、问答流式输出与停止生成、知识图谱与实体、待办与提醒、知识库活跃度、CI 门禁（构建 / 架构 / 依赖 / 文档链接）、前端请求层统一到 `sendRequest`、`App.vue` 拆分为 composables、Electron 45（electron-builder 26.18 / electron-updater 6.8）、慢查询日志（`Database:SlowQueryThresholdMs`）、构建不再复制 `ExternalTools`（省约 1.8 GB）、`SqlSugarAvatarRepository` 按聚合拆成 partial。历史：1.0.4（连接池自愈、瘦身）、1.0.3（专属端口 + 接入客户端管理页 + 知识库删除）、1.0.2、1.0.1（Phase 0 安全加固）、0.1.1（插件隔离与专题修复）。**版本号在 `desktop-electron/package.json` 与 API csproj 的 `<Version>` 两处，由 `scripts/Check-VersionConsistency.ps1` 校验一致**，README 徽章与本行需随之同步；`publish/releases` 产物不入库 |
-| 打包会被拦 | 在 `publish\releases` 直接跑 electron-builder 时，NSIS 生成的临时安装器**无法执行**（`ERR_ELECTRON_BUILDER_CANNOT_EXECUTE`，exit code null）。必须加 `-ForceTemporaryBuild` 在 `%TEMP%` 构建后拷回 |
-| 从仓库目录运行安装包会报 “Error writing temporary file” | **不是安装包的缺陷**。开发机的仓库目录被沙箱接管（`Mandatory Label\Low Mandatory Level:(OI)(CI)(NW)` + 显式 `Everyone:(DENY)(S,DC)`），从该目录启动的进程令牌带 `NO_WRITE_UP`，**连写 `%TEMP%` 都被拒**（`cmd /c echo x > %TEMP%\y` → `Access is denied.`）；NSIS 引导阶段建 `$PLUGINSDIR` 因此失败并弹出该错误，静默安装退出码 2。**同一份 exe（SHA256 一致）从普通目录安装退出码 0 且功能完整**。故：调试安装包时先复制到仓库外再运行；这也是上面 `ERR_ELECTRON_BUILDER_CANNOT_EXECUTE` 的真实根因 |
+| **`POST /api/knowledge-bases/{id}` ✅ 已完成（2026-10-29）** | 侧栏知识库右侧的删除按钮 + `KnowledgeBaseDeletionService`：一个事务里清掉资料、切片、向量、笔记、专题关联、问答历史与各索引关联，再删磁盘原文目录。默认知识库拒删（未指定知识库的上传与检索都以它为兜底，返回 409）。删库**不会**自动放宽已授权客户端的 `allowedKnowledgeBaseIds`——空列表等于“不限”，让删除变成提权；该客户端退化为访问不到任何库，需手工改白名单 | |
+| 安装包版本 | 当前 **1.0.6**：桌面壳切换为 Tauri 2（替换 Electron，复用系统 WebView2、Rust 本地反向代理与 NSIS 安装包，兼容新版 `latest.json` 与旧版 `latest.yml` 更新源）、服务端网页首次用访问密钥初始化管理员账号（昵称/账号/密码，PBKDF2 散列落库）后改用账号密码登录、纯文本资料按 BOM/UTF-8/GB18030 解码、便携 PostgreSQL 默认禁用 LLVM JIT 以适配裁剪镜像、笔记编辑模态框支持焦点陷阱与 Esc 关闭。历史：1.0.5（笔记 Markdown 富文本、修复笔记删除 404、整机备份/恢复、问答流式输出与停止生成、知识图谱与实体、待办与提醒、知识库活跃度、CI 门禁、前端请求层统一 `sendRequest`、`App.vue` 拆分为 composables、Tauri 2 构建、慢查询日志、构建不再复制 `ExternalTools`）、1.0.4（连接池自愈、瘦身）、1.0.3（专属端口 + 接入客户端管理页 + 知识库删除）、1.0.2、1.0.1（Phase 0 安全加固）、0.1.1（插件隔离与专题修复）。**版本号在 `desktop-tauri/tauri.conf.json` 与 API csproj 的 `<Version>` 两处，由 `scripts/Check-VersionConsistency.ps1` 校验一致**，README 徽章与本行需随之同步；`publish/releases` 产物不入库 |
+| 打包会被拦 | 在 `publish\releases` 直接跑 `tauri build` 时，NSIS 生成的临时安装器**无法执行**。必须把 `TEMP`/`TMP` 指到仓库内可写目录（`Build-TauriInstaller.ps1` 已默认设成 `.build-temp`） |
+| 从仓库目录运行安装包会报 “Error writing temporary file” | **不是安装包的缺陷**。开发机的仓库目录被沙箱接管（`Mandatory Label\Low Mandatory Level:(OI)(CI)(NW)` + 显式 `Everyone:(DENY)(S,DC)`），从该目录启动的进程令牌带 `NO_WRITE_UP`，**连写 `%TEMP%` 都被拒**（`cmd /c echo x > %TEMP%\y` → `Access is denied.`）；NSIS 引导阶段建 `$PLUGINSDIR` 因此失败并弹出该错误，静默安装退出码 2。**同一份 exe（SHA256 一致）从普通目录安装退出码 0 且功能完整**。故：调试安装包时先复制到仓库外再运行 |
 | 安装包运行时依赖 | 判定安装是否可用要检查 `resources\api\ExternalTools\pgSQL\win-x64\bin\pg_ctl.exe`、`postgres.exe`、`win-x64\lib\vector.dll`（注意是 `win-x64\bin` 子目录，不是 `bin`） |
 | 瘦身（2026-10-26） | 删掉全部 `bin`/`obj`（含 `bin` 里 5 份 `ExternalTools` 副本，共 2.45 GB）、`.vs`、`publish\console`、`wtprobe`、`tcp-probe`、根 `App_Data`、`App_Data\probe-root`：**7.86 GB → 1.69 GB**。剩余大头是 `publish\desktop`（718 MB，安装包的重建输入）与两个 `node_modules`（470 MB）。`publish\` 整体可随时删，重建需 `Publish-Portable.ps1` |
 | 云部署安全已加固 | `/api` 服务端令牌（`Server:ApiToken`/`MAF_SERVER_TOKEN`）、按 IP 的鉴权失败闸门、可信转发头（修审计 IP 与 `shutdown` 回环判定欺骗）、匿名健康检查开关、安全响应头与 `Server` 头隐藏。详见 `docs/CLOUD-DEPLOYMENT.md` |
@@ -386,7 +386,7 @@
 - 证据（本机 5056，Production）：
   - `tools/list` → **24** 个工具，含 `list_chat_sessions`、`chat_search_history`。
   - 未授予 `chat:read`：`chat_search_history` → `-32003`「客户端 'probe-agent' 未获得能力 chat:read」。
-  - `PUT /api/agent-clients/ac_…` 加上 `chat:read` → 200 后：`list_chat_sessions` 返回 5 个会话（`source/scopeLabel/messageCount/lastMessagePreview` 齐全）；`chat_search_history("胃镜")` 命中导入记录「下周三我要去医院做个胃镜，说实话有点紧张」；`source=knowledge` + `query=检索` 命中知识库问答；留空 query 返回最近 3 条；`source=memories` 返回可读错误。
+  - `POST /api/agent-clients/ac_…` 加上 `chat:read` → 200 后：`list_chat_sessions` 返回 5 个会话（`source/scopeLabel/messageCount/lastMessagePreview` 齐全）；`chat_search_history("胃镜")` 命中导入记录「下周三我要去医院做个胃镜，说实话有点紧张」；`source=knowledge` + `query=检索` 命中知识库问答；留空 query 返回最近 3 条；`source=memories` 返回可读错误。
   - `query="%"` → 0 条（转义生效，没有变成"全表"）。
   - **顺带修掉一个真实越权面**：`AgentCallGate` 原先对 `UsesKnowledgeBase: false` 的工具直接放行，于是受限客户端只要给 `chat_search_history` 传一个别的 `knowledgeBaseId`，就能读出未授权知识库的问答历史。现在显式传入的知识库 ID 一律对照白名单：把客户端限制在 corpus 库后读默认库历史 → `-32003`（错误信息列出允许的库），读 corpus 库 → 放行，不传库 → 放行（只看分身/伴侣）。
   - 单测：`ChatHistoryTests` 23 项（来源名规范化 9 组、未知名报错、条数夹紧、all 展开、空白 query 退化为最近、trim、转义、片段截取与回退、工具登记与 `chat:read` 不隐含于其它能力）；`AgentClientTests` 新增 2 项（可选知识库参数必须受范围约束、不传则不受限）；全量 **772** 通过。

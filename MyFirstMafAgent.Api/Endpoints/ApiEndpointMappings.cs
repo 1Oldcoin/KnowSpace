@@ -4,6 +4,7 @@ public static class ApiEndpointMappings
 {
     public static void MapApiEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        endpoints.MapAuthEndpoints();
         endpoints.MapHealthEndpoints();
         endpoints.MapKnowledgeEndpoints();
         endpoints.MapEntityEndpoints();

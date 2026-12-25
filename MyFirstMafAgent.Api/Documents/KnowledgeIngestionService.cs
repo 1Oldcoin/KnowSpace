@@ -278,7 +278,9 @@ public sealed class KnowledgeIngestionService(
         {
             case ".txt":
             case ".md":
-                return await File.ReadAllTextAsync(file.StoragePath, cancellationToken);
+                // 不能直接 File.ReadAllTextAsync：它默认按 UTF-8 解析并把非法字节替换成 U+FFFD，
+                // GBK/GB18030 的中文 TXT 会整篇变成乱码。统一走带编码探测的解码器。
+                return PlainTextDecoder.Decode(await File.ReadAllBytesAsync(file.StoragePath, cancellationToken));
             case ".docx":
                 using (var document = WordprocessingDocument.Open(file.StoragePath, false))
                     return document.MainDocumentPart?.Document?.Body?.InnerText ?? string.Empty;

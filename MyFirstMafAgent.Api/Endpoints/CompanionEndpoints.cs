@@ -80,7 +80,7 @@ public static class CompanionEndpoints
             }
         }).DisableAntiforgery();
 
-        companions.MapDelete("/{profileId:guid}", async (Guid profileId, CompanionStore store, CancellationToken cancellationToken) =>
+        companions.MapPost("/{profileId:guid}", async (Guid profileId, CompanionStore store, CancellationToken cancellationToken) =>
             await store.DeleteProfileAsync(profileId, cancellationToken) ? Results.NoContent() : Results.NotFound());
 
         companions.MapPost("/{profileId:guid}/reindex", async (
